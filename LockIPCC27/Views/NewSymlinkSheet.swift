@@ -1,6 +1,6 @@
 //
 //  NewSymlinkSheet.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  新建符号链接面板，对应原 App 的 NewSymlinkSheet。
 //
