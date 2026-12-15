@@ -1,6 +1,6 @@
 //
 //  PlistDocument.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  Plist 文档模型，对应原 App 中的 PlistDocument / PlistModel。
 //  支持 XML 与二进制 plist 的读取、编辑与写回。
