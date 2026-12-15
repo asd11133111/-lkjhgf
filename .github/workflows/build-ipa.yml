@@ -1,8 +1,8 @@
 name: Build LockIPCC27 IPA
 
-# 在 GitHub 上自动编译出可安装的 IPA。
-# 使用前须在仓库 Settings → Secrets and variables → Actions 里配置签名材料，
-# 详见仓库根目录 BUILD_IPA.md。
+# 在 GitHub 上自动编译出未签名 IPA。
+# 免费 Apple ID 无法在 CI 上稳定签名，因此这里产出未签名包，
+# 下载后在 Windows/Mac 用 Sideloadly / AltStore 等工具个人签名安装。
 
 on:
   workflow_dispatch:          # 手动点按钮触发
@@ -18,73 +18,52 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.2.app || sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | tail -1)"
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | head -1)"
 
       - name: Install xcodegen
-        run: brew install xcodegen
-
-      # ---------- 注入签名配置 ----------
-      - name: Inject signing settings
-        env:
-          TEAM_ID: ${{ secrets.TEAM_ID }}
-          BUNDLE_ID: ${{ secrets.BUNDLE_ID }}
         run: |
-          sed -i '' "s|com.yourteam.lockipcc27|${BUNDLE_ID}|g" project.yml
-          sed -i '' "s|DEVELOPMENT_TEAM: \"\"|DEVELOPMENT_TEAM: \"${TEAM_ID}\"|g" project.yml
+          # Intel Runner 上 Homebrew 已停止预编译包，直接下载官方 release 二进制
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-bin"
+          chmod +x "$RUNNER_TEMP/xcodegen-bin/xcodegen"
+          echo "$RUNNER_TEMP/xcodegen-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen-bin/xcodegen" --version
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      # ---------- 导入签名证书 ----------
-      - name: Import signing certificate
-        env:
-          P12_BASE64: ${{ secrets.CERT_P12_BASE64 }}
-          P12_PASSWORD: ${{ secrets.CERT_PASSWORD }}
-        run: |
-          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
-          security create-keychain -p "temp123" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "temp123" "$KEYCHAIN_PATH"
-          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN_PATH" -P "$P12_PASSWORD" \
-            -T /usr/bin/codesign -A
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "temp123" "$KEYCHAIN_PATH"
-          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
-
-      # ---------- 编译并归档 ----------
-      - name: Build archive
+      # ---------- 编译归档（禁用签名） ----------
+      - name: Build archive (unsigned)
         run: |
           xcodebuild -project LockIPCC27.xcodeproj \
             -scheme LockIPCC27 \
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/LockIPCC27.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             clean archive
 
-      # ---------- 导出 IPA ----------
-      - name: Export IPA
+      # ---------- 手动打包成 IPA ----------
+      - name: Pack unsigned IPA
         run: |
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>development</string>
-            <key>signingStyle</key>
-            <string>automatic</string>
-            <key>teamID</key>
-            <string>${{ secrets.TEAM_ID }}</string>
-          </dict>
-          </plist>
-          EOF
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/LockIPCC27.xcarchive" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          APP="$RUNNER_TEMP/LockIPCC27.xcarchive/Products/Applications/LockIPCC27.app"
+          if [ ! -d "$APP" ]; then
+            echo "未找到 .app，归档目录内容如下："
+            find "$RUNNER_TEMP/LockIPCC27.xcarchive/Products" -maxdepth 4 || true
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/build/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/build/Payload/"
+          cd "$RUNNER_TEMP/build"
+          zip -qry "$RUNNER_TEMP/LockIPCC27-unsigned.ipa" Payload
+          ls -lh "$RUNNER_TEMP/LockIPCC27-unsigned.ipa"
 
-      - name: Upload IPA
+      - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: LockIPCC27-IPA
-          path: ${{ runner.temp }}/export/*.ipa
+          name: LockIPCC27-unsigned-IPA
+          path: ${{ runner.temp }}/LockIPCC27-unsigned.ipa
+          if-no-files-found: error
