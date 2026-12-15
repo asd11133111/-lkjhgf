@@ -22,6 +22,7 @@ struct IPCCLockView: View {
     @State private var detectError: String?
     @State private var detecting = false
     @State private var showDetectSheet = false
+    @State private var diagText: String = ""
     @AppStorage("lockipcc.activated") private var activated: Bool = false
 
     private let service = IPCCLockService.shared
@@ -238,6 +239,15 @@ struct IPCCLockView: View {
                             }
                         }
                     }
+                    Section("诊断信息（用于排查卡槽识别）") {
+                        if diagText.isEmpty {
+                            Text("尚未生成").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text(diagText)
+                                .font(.system(.caption2, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
+                    }
                 }
                 .navigationTitle("检测结果")
                 .navigationBarTitleDisplayMode(.inline)
@@ -269,9 +279,11 @@ struct IPCCLockView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let found = try detector.detect()
+                let diag = detector.diagnostics()
                 DispatchQueue.main.async {
                     self.detecting = false
                     self.profiles = found
+                    self.diagText = diag
                     if found.count == 1 {
                         // 只有一个候选，直接填入
                         self.apply(profile: found[0])
