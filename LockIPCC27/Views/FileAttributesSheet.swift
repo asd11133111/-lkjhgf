@@ -1,6 +1,6 @@
 //
 //  FileAttributesSheet.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  文件属性面板，对应原 App 的 FileAttributesSheet。
 //  显示路径、类型、权限（八进制，可编辑）、BSD flags，并提供锁定/解锁开关。
