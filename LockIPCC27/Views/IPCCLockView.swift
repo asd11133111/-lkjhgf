@@ -22,6 +22,7 @@ struct IPCCLockView: View {
     @State private var detectError: String?
     @State private var detecting = false
     @State private var showDetectSheet = false
+    @AppStorage("lockipcc.activated") private var activated: Bool = false
 
     private let service = IPCCLockService.shared
     private let detector = IPCCDetector.shared
@@ -71,6 +72,24 @@ struct IPCCLockView: View {
                         .clipShape(Capsule())
                 }
                 .padding(.vertical, 4)
+            }
+
+            if !activated {
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: "key.fill")
+                            .foregroundStyle(.orange)
+                            .font(.title3)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("尚未激活").fontWeight(.semibold)
+                            Text("请先激活本设备，才能锁定 / 还原 IPCC。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("去激活") { showActivation = true }
+                    }
+                    .padding(.vertical, 2)
+                }
             }
 
             Section {
@@ -139,9 +158,9 @@ struct IPCCLockView: View {
                         Spacer()
                     }
                 }
-                .disabled(busy || mnc.isEmpty || plistPath.isEmpty)
+                .disabled(busy || !activated || mnc.isEmpty || plistPath.isEmpty)
             } footer: {
-                Text("写入 IMS 注册代码并锁定目录 · 完成后重启设备生效")
+                Text(activated ? "写入 IMS 注册代码并锁定目录 · 完成后重启设备生效" : "请先激活软件后再执行锁定。")
             }
 
             Section {
@@ -158,9 +177,9 @@ struct IPCCLockView: View {
                     }
                     .foregroundStyle(.orange)
                 }
-                .disabled(busy || plistPath.isEmpty)
+                .disabled(busy || !activated || plistPath.isEmpty)
             } footer: {
-                Text("解除目录锁定并恢复锁定前的原始配置 · 完成后重启设备生效")
+                Text(activated ? "解除目录锁定并恢复锁定前的原始配置 · 完成后重启设备生效" : "请先激活软件后再执行还原。")
             }
 
             if let result {
@@ -273,6 +292,10 @@ struct IPCCLockView: View {
     }
 
     private func performLock() {
+        guard activated else {
+            result = "✗ 请先激活软件后再锁定。"
+            return
+        }
         busy = true
         result = nil
         DispatchQueue.global(qos: .userInitiated).async {
@@ -294,6 +317,10 @@ struct IPCCLockView: View {
     }
 
     private func performRestore() {
+        guard activated else {
+            result = "✗ 请先激活软件后再还原。"
+            return
+        }
         busy = true
         result = nil
         DispatchQueue.global(qos: .userInitiated).async {
