@@ -69,8 +69,8 @@ struct PlistEditorView: View {
                 document.load(path: path)
             }
             .sheet(isPresented: $showExport) {
-                if let data = try? document.exportData(binary: document.isBinary) {
-                    ShareLink(item: data, subject: Text((path as NSString).lastPathComponent)) {
+                if let url = exportFileURL() {
+                    ShareLink(item: url, subject: Text((path as NSString).lastPathComponent)) {
                         Label("分享文件", systemImage: "square.and.arrow.up")
                     }
                     .padding()
@@ -90,6 +90,15 @@ struct PlistEditorView: View {
 
     private func export() {
         showExport = true
+    }
+
+    private func exportFileURL() -> URL? {
+        guard let data = try? document.exportData(binary: document.isBinary) else { return nil }
+        let name = (path as NSString).lastPathComponent
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("export-" + UUID().uuidString + "-" + name)
+        try? data.write(to: url)
+        return url
     }
 
     private func showToast(_ text: String) {
