@@ -1,6 +1,6 @@
 //
 //  IPCCLockView.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  主界面（默认页）：IPCC 锁定面板。选卡位、填 MNC 与配置路径，
 //  一键写入 IMS 注册代码并锁定目录。右上角钥匙入口进入软件激活。
