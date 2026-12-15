@@ -1,6 +1,6 @@
 //
-//  LockIPCC27App.swift
-//  LockIPCC27
+//  UnlockedIPCCApp.swift
+//  UnlockedIPCC
 //
 //  App 入口。
 //
@@ -8,7 +8,7 @@
 import SwiftUI
 
 @main
-struct LockIPCC27App: App {
+struct UnlockedIPCCApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
