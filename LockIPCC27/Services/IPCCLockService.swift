@@ -67,8 +67,15 @@ final class IPCCLockService {
     ///   - mnc: SIM 卡的 MNC，3 位，如 "001"（联通 46001）
     /// - Returns: 执行结果
     func lock(plistPath: String, mnc: String) throws -> IPCCLockResult {
-        // 1. 授权（一次 grant 后进程内 POSIX 调用均生效）
-        _ = AccessManager.shared.provider.ensureAccess(for: plistPath)
+        // 1. 强制对目标 plist 文件本身单独授权（绕过检测时缓存的目录 token，
+        //    因为写入需要该文件 inode 的可写 extension，目录 token 不保证覆盖子文件写权限）
+        let grant = AccessManager.shared.provider.ensureAccess(for: plistPath, force: true)
+        let grantDiag = "route=\(grant.route) token=\(grant.tokenClass) writable=\(grant.writable) detail=\(grant.detail)"
+
+        // token 只读时直接给出明确提示，避免落到难以理解的 EPERM
+        if grant.ok && !grant.writable && grant.tokenClass == "read" {
+            throw IPCCLockError.writeFailed("系统只授予了只读权限，无法写入。授权: " + grantDiag)
+        }
 
         // 2. 读取 plist 为可变字典（用 POSIX，Foundation API 在授权目录会被沙盒拦截）
         let data = try fs.readDataPOSIX(at: plistPath)
@@ -103,7 +110,7 @@ final class IPCCLockService {
         do {
             try fs.writeDataPOSIX(outData, to: plistPath)
         } catch {
-            throw IPCCLockError.writeFailed(error.localizedDescription)
+            throw IPCCLockError.writeFailed(error.localizedDescription + " | 授权: " + grantDiag)
         }
 
         // 5. 锁定所在目录（防止 OTA 覆盖）
@@ -127,7 +134,7 @@ final class IPCCLockService {
 
     /// 还原到锁定前的状态：解除目录锁定 + 写回原始 plist（或移除 IMS 键）
     func restore(plistPath: String) throws -> IPCCRestoreResult {
-        _ = AccessManager.shared.provider.ensureAccess(for: plistPath)
+        _ = AccessManager.shared.provider.ensureAccess(for: plistPath, force: true)
 
         let bundleDir = (plistPath as NSString).deletingLastPathComponent
         _ = AccessManager.shared.provider.ensureAccess(for: bundleDir)
