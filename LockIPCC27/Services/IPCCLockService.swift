@@ -24,7 +24,8 @@ struct IPCCLockResult {
     let plistPath: String
     let bundleDir: String
     let writtenKeys: [String]
-    let locked: Bool
+    let locked: Bool          // 目录是否已加不可变标志
+    let warning: String?      // 部分成功时的提示（如 IMS 已写入但目录锁定失败）
 }
 
 enum IPCCLockError: LocalizedError {
@@ -72,8 +73,17 @@ final class IPCCLockService {
         let grant = AccessManager.shared.provider.ensureAccess(for: plistPath, force: true)
         let grantDiag = "route=\(grant.route) token=\(grant.tokenClass) writable=\(grant.writable) detail=\(grant.detail)"
 
+        // 提权失败（尤其 no carrier bookmark）给出可操作的明确提示
+        if !grant.ok || grant.tokenClass == "none" {
+            if grant.detail.contains("carrier bookmark") || grant.detail.contains("no carrier") {
+                throw IPCCLockError.writeFailed(
+                    "设备缺少提权所需的 iCloud Drive 引子，无法授权。请先在「设置 → 顶部Apple ID → iCloud → 启用 iCloud Drive」，然后重启本 App 再试。授权: " + grantDiag
+                )
+            }
+            throw IPCCLockError.writeFailed("未能获得文件授权。授权: " + grantDiag)
+        }
         // token 只读时直接给出明确提示，避免落到难以理解的 EPERM
-        if grant.ok && !grant.writable && grant.tokenClass == "read" {
+        if !grant.writable && grant.tokenClass == "read" {
             throw IPCCLockError.writeFailed("系统只授予了只读权限，无法写入。授权: " + grantDiag)
         }
 
@@ -113,20 +123,25 @@ final class IPCCLockService {
             throw IPCCLockError.writeFailed(error.localizedDescription + " | 授权: " + grantDiag)
         }
 
-        // 5. 锁定所在目录（防止 OTA 覆盖）
+        // 5. 锁定所在目录（防止 OTA 覆盖）——这一步失败不影响 IMS 已写入的事实，
+        //    降级为部分成功，避免用户误以为完全失败而反复重试。
         let bundleDir = (plistPath as NSString).deletingLastPathComponent
         _ = AccessManager.shared.provider.ensureAccess(for: bundleDir)
+        var warning: String?
+        var dirLocked = false
         do {
             try fs.setLocked(true, at: bundleDir)
+            dirLocked = true
         } catch {
-            throw IPCCLockError.lockFailed(error.localizedDescription)
+            warning = "IMS 注册代码已写入成功，但目录锁定失败（\(error.localizedDescription)）：重启后高清通话应可生效，但 OTA 更新可能覆盖配置。"
         }
 
         return IPCCLockResult(
             plistPath: plistPath,
             bundleDir: bundleDir,
             writtenKeys: ["CarrierDomain = \(domain)", "implFormat = imsi@carrierDomain", "impuFormat = imsi@carrierDomain"],
-            locked: true
+            locked: dirLocked,
+            warning: warning
         )
     }
 
