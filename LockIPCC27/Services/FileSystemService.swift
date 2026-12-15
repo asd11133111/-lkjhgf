@@ -102,9 +102,13 @@ final class FileSystemService {
         }
         var newFlags = s.st_flags
         if locked {
-            newFlags |= UInt32(FileFlags.userImmutable | FileFlags.systemImmutable)
+            // 只设置 UF_IMMUTABLE（用户级不可变，文件所有者可设）。
+            // 绝不能设 SF_IMMUTABLE：那是系统级标志，仅 root 可设置，
+            // mobile 进程调用 chflags 会被内核拒绝并返回 EPERM。
+            newFlags |= UInt32(FileFlags.userImmutable)
         } else {
-            newFlags &= ~UInt32(FileFlags.userImmutable | FileFlags.systemImmutable)
+            // 解锁时把用户级 + 系统级都清掉（清理历史遗留标志）
+            newFlags &= ~UInt32(FileFlags.immutableMask)
         }
         // 该 SDK 的 chflags 第二个参数为 UInt32（__uint32_t）
         guard chflags(path, newFlags) == 0 else {
