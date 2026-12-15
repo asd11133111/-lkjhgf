@@ -1,6 +1,6 @@
 //
 //  AboutView.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  关于页面：仅显示「自研软件」。
 //
