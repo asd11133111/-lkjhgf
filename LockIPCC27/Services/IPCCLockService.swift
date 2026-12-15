@@ -19,13 +19,24 @@
 
 import Foundation
 
+/// 单个 Carrier Bundles 目录的锁定 / 解锁结果
+struct CarrierDirLockStatus: Identifiable {
+    let name: String
+    let path: String
+    let ok: Bool
+    let detail: String
+    var id: String { path }
+}
+
 /// 一键锁 IPCC 的执行结果
 struct IPCCLockResult {
     let plistPath: String
     let bundleDir: String
     let writtenKeys: [String]
-    let locked: Bool          // 目录是否已加不可变标志
+    let fileLocked: Bool      // 配置文件本身是否已加不可变标志
+    let locked: Bool          // 配置文件或目录是否已加不可变标志
     let warning: String?      // 部分成功时的提示（如 IMS 已写入但目录锁定失败）
+    let directoryStatuses: [CarrierDirLockStatus]
 }
 
 enum IPCCLockError: LocalizedError {
@@ -56,11 +67,20 @@ struct IPCCRestoreResult {
     let plistPath: String
     let restoredFromBackup: Bool
     let unlocked: Bool
+    let directoryStatuses: [CarrierDirLockStatus]
 }
 
 final class IPCCLockService {
     static let shared = IPCCLockService()
     private let fs = FileSystemService.shared
+
+    /// 截图里 Carrier Bundles 下的四个目录，全部纳入一键锁定 / 一键还原
+    private let carrierDirs: [(name: String, path: String)] = [
+        ("BundleLinks", "/private/var/mobile/Library/Carrier Bundles/BundleLinks"),
+        ("ICCIDCache",  "/private/var/mobile/Library/Carrier Bundles/ICCIDCache"),
+        ("Library",     "/private/var/mobile/Library/Carrier Bundles/Library"),
+        ("Overlay",     "/private/var/mobile/Library/Carrier Bundles/Overlay")
+    ]
 
     /// 一键锁 IPCC
     /// - Parameters:
@@ -86,6 +106,9 @@ final class IPCCLockService {
         if !grant.writable && grant.tokenClass == "read" {
             throw IPCCLockError.writeFailed("系统只授予了只读权限，无法写入。授权: " + grantDiag)
         }
+
+        // 如果之前已经锁过四个目录，先统一解锁，避免目录不可变影响本次写文件
+        _ = unlockCarrierDirectories()
 
         // 2. 读取 plist 为可变字典（用 POSIX，Foundation API 在授权目录会被沙盒拦截）
         let data = try fs.readDataPOSIX(at: plistPath)
@@ -124,60 +147,123 @@ final class IPCCLockService {
         }
 
         // 5. 尽力锁定，防 OTA 覆盖：
-        //    ★ 关键：给【文件本身】加 immutable。不可变文件既不能改也不能删，
-        //      即使父目录可写，OTA 也覆盖不掉——比锁目录更有效、且更可能成功
-        //      （配置文件是 mobile 可写的，而系统目录的标志 mobile 改不了）。
-        //    目录 immutable 作为额外加固，能加就加，加不上不影响文件锁。
+        //    ★ 给【文件本身】加 immutable；同时把 Carrier Bundles 下的四个目录
+        //      （BundleLinks / ICCIDCache / Library / Overlay）全部加 immutable。
+        //    逐个单独授权并单独报告，避免一个目录失败拖垮整体结果。
         let bundleDir = (plistPath as NSString).deletingLastPathComponent
-        _ = AccessManager.shared.provider.ensureAccess(for: bundleDir, force: true)
         _ = AccessManager.shared.provider.ensureAccess(for: plistPath, force: true)
 
         var details: [String] = []
         var fileLocked = false
-        var dirLocked = false
 
         do {
             try fs.setLocked(true, at: plistPath)
             fileLocked = true
-            details.append("文件锁:成功")
+            details.append("配置文件锁:成功")
         } catch {
-            details.append("文件锁:失败(\(error.localizedDescription))")
+            details.append("配置文件锁:失败(\(error.localizedDescription))")
         }
 
-        do {
-            try fs.setLocked(true, at: bundleDir)
-            dirLocked = true
-            details.append("目录锁:成功")
-        } catch {
-            details.append("目录锁:失败(\(error.localizedDescription))")
+        let dirStatuses = lockCarrierDirectories()
+        let dirOK = dirStatuses.filter { $0.ok }.count
+        details.append("四个目录锁:\(dirOK)/\(dirStatuses.count) 成功")
+        for s in dirStatuses {
+            details.append("  \(s.name)：\(s.ok ? "成功" : "失败(\(s.detail))")")
         }
 
-        let anyLocked = fileLocked || dirLocked
-        let warning: String? = anyLocked ? nil : (
-            "IMS 注册代码已写入成功，但文件和目录都无法加只读锁（\(details.joined(separator: "；"))）。" +
-            "这是 iOS 权限限制：提权只授予文件读写权限，无法修改不可变标志。" +
-            "重启后高清通话仍可生效；OTA 后需重新锁定。"
-        )
+        let anyLocked = fileLocked || dirOK > 0
+        var warning: String?
+        if !anyLocked {
+            warning = "IMS 注册代码已写入成功，但配置文件和四个目录都无法加只读锁（\(details.joined(separator: "；"))）。" +
+                "这是 iOS 权限限制：提权只授予文件读写权限，无法修改不可变标志。" +
+                "重启后高清通话仍可生效；OTA 后需重新锁定。"
+        } else if dirOK < dirStatuses.count {
+            warning = "配置文件已锁定，但四个目录中有 \(dirStatuses.count - dirOK) 个未能加只读锁，详见结果列表。"
+        }
 
         return IPCCLockResult(
             plistPath: plistPath,
             bundleDir: bundleDir,
-            writtenKeys: ["CarrierDomain = \(domain)", "implFormat = imsi@carrierDomain", "impuFormat = imsi@carrierDomain"] + details,
+            writtenKeys: ["CarrierDomain = \(domain)", "implFormat = imsi@carrierDomain", "impuFormat = imsi@carrierDomain"],
+            fileLocked: fileLocked,
             locked: anyLocked,
-            warning: warning
+            warning: warning,
+            directoryStatuses: dirStatuses
         )
+    }
+
+    // MARK: - Carrier Bundles 四目录锁定 / 解锁
+
+    /// 锁定 BundleLinks / ICCIDCache / Library / Overlay 四个目录
+    @discardableResult
+    func lockCarrierDirectories() -> [CarrierDirLockStatus] {
+        setCarrierDirectoriesLocked(true)
+    }
+
+    /// 解锁上述四个目录（还原前必须先调用，否则 Overlay 锁着可能写不进 plist）
+    @discardableResult
+    func unlockCarrierDirectories() -> [CarrierDirLockStatus] {
+        setCarrierDirectoriesLocked(false)
+    }
+
+    private func setCarrierDirectoriesLocked(_ locked: Bool) -> [CarrierDirLockStatus] {
+        var result: [CarrierDirLockStatus] = []
+        for item in carrierDirs {
+            guard fs.exists(item.path) else {
+                result.append(CarrierDirLockStatus(
+                    name: item.name, path: item.path, ok: false, detail: "目录不存在（已跳过）"
+                ))
+                continue
+            }
+
+            let grant = AccessManager.shared.provider.ensureAccess(for: item.path, force: true)
+            let diag = "route=\(grant.route) token=\(grant.tokenClass) writable=\(grant.writable) detail=\(grant.detail)"
+            guard grant.ok, grant.tokenClass != "none" else {
+                result.append(CarrierDirLockStatus(
+                    name: item.name, path: item.path, ok: false, detail: "授权失败：\(diag)"
+                ))
+                continue
+            }
+
+            do {
+                try fs.setLocked(locked, at: item.path)
+                // 回读 flags 验证，避免 chflags 返回成功但实际没生效
+                let current = try fs.flags(at: item.path)
+                let flagOn = (current & UInt32(FileFlags.userImmutable)) != 0
+                let ok = locked ? flagOn : !flagOn
+                result.append(CarrierDirLockStatus(
+                    name: item.name,
+                    path: item.path,
+                    ok: ok,
+                    detail: ok
+                        ? (locked ? "UF_IMMUTABLE 已生效" : "UF_IMMUTABLE 已清除")
+                        : (locked ? "chflags 返回成功但标志未生效" : "chflags 返回成功但标志仍存在")
+                ))
+            } catch {
+                result.append(CarrierDirLockStatus(
+                    name: item.name,
+                    path: item.path,
+                    ok: false,
+                    detail: "\(locked ? "锁定" : "解锁")失败：\(error.localizedDescription) | 授权：\(diag)"
+                ))
+            }
+        }
+        return result
     }
 
     // MARK: - 一键还原
 
-    /// 还原到锁定前的状态：解除目录锁定 + 写回原始 plist（或移除 IMS 键）
+    /// 还原到锁定前的状态：解除四个目录 + 配置文件锁定，再写回原始 plist（或移除 IMS 键）
     func restore(plistPath: String) throws -> IPCCRestoreResult {
         _ = AccessManager.shared.provider.ensureAccess(for: plistPath, force: true)
 
         let bundleDir = (plistPath as NSString).deletingLastPathComponent
         _ = AccessManager.shared.provider.ensureAccess(for: bundleDir)
 
-        // 1. 解除目录不可变标志（否则目录内文件无法写入）
+        // 1. 先解除 Carrier Bundles 下四个目录的不可变标志（否则 Overlay 里写不进 plist）
+        let dirStatuses = unlockCarrierDirectories()
+
+        // 2. 再解除配置文件本身的不可变标志
         try? fs.setLocked(false, at: bundleDir)
         try? fs.setLocked(false, at: plistPath)
 
@@ -211,7 +297,12 @@ final class IPCCLockService {
         // 3. 删除备份，避免下次误用旧状态
         if hasBackup { try? FileManager.default.removeItem(at: backupURL) }
 
-        return IPCCRestoreResult(plistPath: plistPath, restoredFromBackup: hasBackup, unlocked: true)
+        return IPCCRestoreResult(
+            plistPath: plistPath,
+            restoredFromBackup: hasBackup,
+            unlocked: true,
+            directoryStatuses: dirStatuses
+        )
     }
 
     /// 备份文件路径：App 文档目录 / IPCCBackups / <路径hash>.backup
