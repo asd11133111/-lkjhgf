@@ -39,6 +39,25 @@ struct IPCCLockResult {
     let directoryStatuses: [CarrierDirLockStatus]
 }
 
+/// 「一键锁定全部卡槽」中单个配置文件的处理结果
+struct IPCCBatchFileStatus: Identifiable {
+    let name: String
+    let path: String
+    let mnc: String
+    let ok: Bool
+    let skipped: Bool
+    let detail: String
+    var id: String { path }
+}
+
+/// 「一键锁定全部卡槽」执行结果
+struct IPCCLockAllResult {
+    let files: [IPCCBatchFileStatus]
+    let successCount: Int
+    let totalCount: Int
+    let directoryStatuses: [CarrierDirLockStatus]
+}
+
 enum IPCCLockError: LocalizedError {
     case fileNotFound(String)
     case invalidPlist(String)
@@ -208,6 +227,122 @@ final class IPCCLockService {
             warning: warning,
             directoryStatuses: dirStatuses
         )
+    }
+
+    // MARK: - 一键锁定全部卡槽
+
+    /// 对检测到的每个 carrier 配置分别写入 IMS 注册代码并锁定配置文件；
+    /// 每个文件用它【自身文件名解析出的 MNC】，绝不用界面上填写的那一个 MNC，
+    /// 这样卡1、卡2各写各的运营商代码，互不串台。
+    /// 四个共享目录只需在全部文件处理完后统一锁一次。
+    ///
+    /// - Parameter profiles: 自动检测得到的候选配置（含各自 mnc、是否在用卡位）
+    func lockAll(profiles: [CarrierProfile]) -> IPCCLockAllResult {
+        // 先统一解锁四个目录，避免上一次锁过导致写不进 plist
+        _ = unlockCarrierDirectories()
+
+        var fileStatuses: [IPCCBatchFileStatus] = []
+        var anyFileLocked = false
+
+        for profile in profiles {
+            // Default 兜底文件没有 MNC，无法构造合法的 CarrierDomain，跳过
+            guard !profile.mnc.isEmpty else {
+                fileStatuses.append(IPCCBatchFileStatus(
+                    name: profile.displayName, path: profile.path, mnc: "",
+                    ok: false, skipped: true, detail: "Default 兜底文件无 MNC，已跳过"
+                ))
+                continue
+            }
+
+            // 只对该文件做：授权 → 读 → 备份 → 写 IMS（用该文件自己的 MNC）→ 锁文件
+            do {
+                let single = try lockOneFile(plistPath: profile.path, mnc: profile.mnc)
+                anyFileLocked = anyFileLocked || single.fileLocked
+                let slotTag = profile.inUseSlot.map { " · 卡\($0)在用" } ?? ""
+                fileStatuses.append(IPCCBatchFileStatus(
+                    name: profile.displayName + slotTag,
+                    path: profile.path,
+                    mnc: profile.mnc,
+                    ok: true, skipped: false,
+                    detail: "MNC \(profile.mnc) 已写入 · 文件锁\(single.fileLocked ? "成功" : "未生效")"
+                ))
+            } catch {
+                fileStatuses.append(IPCCBatchFileStatus(
+                    name: profile.displayName, path: profile.path, mnc: profile.mnc,
+                    ok: false, skipped: false, detail: error.localizedDescription
+                ))
+            }
+        }
+
+        // 所有文件处理完，统一锁一次四个共享目录
+        let dirStatuses = lockCarrierDirectories()
+        _ = anyFileLocked
+
+        let success = fileStatuses.filter { $0.ok }.count
+        return IPCCLockAllResult(
+            files: fileStatuses,
+            successCount: success,
+            totalCount: fileStatuses.filter { !$0.skipped }.count,
+            directoryStatuses: dirStatuses
+        )
+    }
+
+    /// 对单个文件写入 IMS 并锁定文件本身（不含四目录操作），供 lockAll 复用。
+    private func lockOneFile(plistPath: String, mnc: String) throws -> (fileLocked: Bool, writtenKeys: [String]) {
+        let grant = AccessManager.shared.provider.ensureAccess(for: plistPath, force: true)
+        let grantDiag = "route=\(grant.route) token=\(grant.tokenClass) writable=\(grant.writable) detail=\(grant.detail)"
+        if !grant.ok || grant.tokenClass == "none" {
+            if grant.detail.contains("carrier bookmark") || grant.detail.contains("no carrier") {
+                throw IPCCLockError.writeFailed(
+                    "设备缺少提权所需的 iCloud Drive 引子，无法授权。请先在「设置 → 顶部Apple ID → iCloud → 启用 iCloud Drive」，然后重启本 App 再试。授权: " + grantDiag
+                )
+            }
+            throw IPCCLockError.writeFailed("未能获得文件授权。授权: " + grantDiag)
+        }
+        if !grant.writable && grant.tokenClass == "read" {
+            throw IPCCLockError.writeFailed("系统只授予了只读权限，无法写入。授权: " + grantDiag)
+        }
+
+        let data = try fs.readDataPOSIX(at: plistPath)
+        try? fs.setLocked(false, at: plistPath)
+
+        // 每个文件独立备份（已有备份则不覆盖，保留最初状态）
+        let backupURL = self.backupURL(for: plistPath)
+        if !FileManager.default.fileExists(atPath: backupURL.path) {
+            let backup = IPCCBackup(originalPath: plistPath, originalData: data, createdAt: Date())
+            try? JSONEncoder().encode(backup).write(to: backupURL, options: .atomic)
+        }
+
+        var format = PropertyListSerialization.PropertyListFormat.xml
+        let obj = try PropertyListSerialization.propertyList(
+            from: data, options: [.mutableContainersAndLeaves], format: &format
+        )
+        guard var root = obj as? [String: Any] else {
+            throw IPCCLockError.invalidPlist(plistPath)
+        }
+
+        let domain = "ims.mnc\(mnc).mcc460.3gppnetwork.org"
+        root["CarrierDomain"] = domain
+        root["implFormat"] = "imsi@carrierDomain"
+        root["impuFormat"] = "imsi@carrierDomain"
+
+        let outFormat: PropertyListSerialization.PropertyListFormat = (format == .binary) ? .binary : .xml
+        let outData = try PropertyListSerialization.data(fromPropertyList: root, format: outFormat, options: 0)
+        do {
+            try fs.writeDataPOSIX(outData, to: plistPath)
+        } catch {
+            throw IPCCLockError.writeFailed(error.localizedDescription + " | 授权: " + grantDiag)
+        }
+
+        var fileLocked = false
+        do {
+            try fs.setLocked(true, at: plistPath)
+            fileLocked = true
+        } catch {
+            // 文件锁失败不算写键失败，IMS 仍已写入
+        }
+
+        return (fileLocked, ["CarrierDomain = \(domain)", "implFormat = imsi@carrierDomain", "impuFormat = imsi@carrierDomain"])
     }
 
     // MARK: - Carrier Bundles 四目录锁定 / 解锁
