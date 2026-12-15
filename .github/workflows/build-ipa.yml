@@ -1,4 +1,4 @@
-name: Build LockIPCC27 IPA
+name: Build UnlockedIPCC IPA
 
 # 在 GitHub 上自动编译出未签名 IPA。
 # 免费 Apple ID 无法在 CI 上稳定签名，因此这里产出未签名包，
