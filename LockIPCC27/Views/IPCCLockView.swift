@@ -22,6 +22,7 @@ struct IPCCLockView: View {
     @State private var showRestoreConfirm = false
     @State private var showDirLockConfirm = false
     @State private var showDirUnlockConfirm = false
+    @State private var showLockAllConfirm = false
     @State private var showActivation = false
     @State private var profiles: [CarrierProfile] = []
     @State private var detectError: String?
@@ -42,6 +43,12 @@ struct IPCCLockView: View {
                 Button("锁定", role: .destructive) { performLock() }
             } message: {
                 Text("将修改卡\(slot)的 carrier 配置，并锁定配置文件及 Carrier Bundles 下的 BundleLinks / ICCIDCache / Library / Overlay 四个目录。请确认路径与 MNC 无误。")
+            }
+            .alert("确认锁定全部卡槽？", isPresented: $showLockAllConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("锁定全部", role: .destructive) { performLockAll() }
+            } message: {
+                Text("将把检测到的每个 carrier 配置按各自运营商(MNC)分别写入 IMS 注册代码并锁定配置文件，然后锁定 Carrier Bundles 四个共享目录。请确认检测结果无误。")
             }
             .alert("确认还原 IPCC？", isPresented: $showRestoreConfirm) {
                 Button("取消", role: .cancel) {}
@@ -102,6 +109,7 @@ struct IPCCLockView: View {
             detectErrorSection
             settingsSection
             lockButtonSection
+            lockAllButtonSection
             restoreButtonSection
             directorySection
             resultSection
@@ -291,6 +299,26 @@ struct IPCCLockView: View {
         }
     }
 
+    private var lockAllButtonSection: some View {
+        Section {
+            Button {
+                showLockAllConfirm = true
+            } label: {
+                HStack {
+                    Spacer()
+                    if busy { ProgressView() }
+                    Image(systemName: "lock.circle.fill")
+                    Text(busy ? "正在锁定全部…" : "一键锁定全部卡槽")
+                        .fontWeight(.semibold)
+                    Spacer()
+                }
+            }
+            .disabled(busy || !activated)
+        } footer: {
+            Text(activated ? "自动扫描所有配置，卡1卡2各按自己的运营商代码写入并锁定。适合双卡都要开高清通话。" : "请先激活软件后再执行锁定。")
+        }
+    }
+
     private var restoreButtonSection: some View {
         Section {
             Button {
@@ -435,6 +463,59 @@ struct IPCCLockView: View {
                 text += "\n\n写入内容：\n" + res.writtenKeys.joined(separator: "\n")
                 text += "\n\n请重启设备生效。"
                 if let warning = res.warning { text += "\n\n⚠️ \(warning)" }
+                r = text
+            } catch {
+                r = "✗ 失败：\(error.localizedDescription)"
+            }
+            DispatchQueue.main.async {
+                self.busy = false
+                self.result = r
+                if ok { self.locked = true }
+                self.refreshLockStatus()
+            }
+        }
+    }
+
+    /// 一键锁定全部卡槽：若尚未检测则先现场扫描，再对每个配置按自身 MNC 锁定。
+    private func performLockAll() {
+        guard activated else {
+            result = "✗ 请先激活软件后再锁定。"
+            return
+        }
+        busy = true
+        result = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r: String
+            var ok = false
+            do {
+                // 优先用之前检测到的列表；没有则现场再扫一次
+                let list: [CarrierProfile]
+                if profiles.isEmpty {
+                    list = try detector.detect()
+                } else {
+                    list = profiles
+                }
+                guard !list.isEmpty else {
+                    throw IPCCDetectError.noCarrierFile(detector.overlayDir)
+                }
+
+                let res = service.lockAll(profiles: list)
+                ok = res.successCount > 0
+
+                var text = "一键锁定全部：\(res.successCount)/\(res.totalCount) 个配置成功\n"
+                for f in res.files {
+                    if f.skipped {
+                        text += "\n  – \(f.name)：\(f.detail)"
+                    } else {
+                        text += "\n  \(f.ok ? "✓" : "✗") \(f.name)｜MNC \(f.mnc)：\(f.detail)"
+                    }
+                }
+                let dirOK = res.directoryStatuses.filter { $0.ok }.count
+                text += "\n\nCarrier Bundles 四目录：\(dirOK)/\(res.directoryStatuses.count) 已锁定"
+                for s in res.directoryStatuses where !s.ok {
+                    text += "\n  ✗ \(s.name)：\(s.detail)"
+                }
+                text += "\n\n每个配置使用其文件名对应的运营商代码，卡1卡2互不串台。请重启设备生效。"
                 r = text
             } catch {
                 r = "✗ 失败：\(error.localizedDescription)"
