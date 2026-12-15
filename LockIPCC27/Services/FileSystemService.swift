@@ -1,6 +1,6 @@
 //
 //  FileSystemService.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  文件系统操作封装：列举目录、stat、chflags 锁定/解锁、chmod、符号链接、读写。
 //  对应原 App 中的底层文件管理能力。
