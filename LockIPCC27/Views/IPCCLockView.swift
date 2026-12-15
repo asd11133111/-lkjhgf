@@ -85,7 +85,12 @@ struct IPCCLockView: View {
                     onSelect: { apply(profile: $0) }
                 )
             }
-            .onAppear { refreshLockStatus() }
+            .onAppear {
+                refreshLockStatus()
+                // 已激活设备（含升级安装的老用户）每次进入主页补报一次，
+                // 后台按机器码去重，只累计使用次数；未激活不上报。
+                if activated { ActivationKit.reportActivation() }
+            }
     }
 
     private var listContent: some View {
