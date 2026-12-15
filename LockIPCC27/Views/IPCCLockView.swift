@@ -17,6 +17,8 @@ struct IPCCLockView: View {
     @State private var locked = false
     @State private var showConfirm = false
     @State private var showRestoreConfirm = false
+    @State private var showDirLockConfirm = false
+    @State private var showDirUnlockConfirm = false
     @State private var showActivation = false
     @State private var profiles: [CarrierProfile] = []
     @State private var detectError: String?
@@ -62,7 +64,7 @@ struct IPCCLockView: View {
                         .frame(width: 12, height: 12)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(locked ? "已锁定" : "未锁定").fontWeight(.semibold)
-                        Text(locked ? "IMS 注册代码已写入 · 目录已锁定" : "尚未写入 IMS 注册代码")
+                        Text(locked ? "IMS 注册代码已写入 · 配置文件与 Carrier Bundles 四目录已尝试锁定" : "尚未写入 IMS 注册代码")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -161,7 +163,7 @@ struct IPCCLockView: View {
                 }
                 .disabled(busy || !activated || mnc.isEmpty || plistPath.isEmpty)
             } footer: {
-                Text(activated ? "写入 IMS 注册代码并锁定目录 · 完成后重启设备生效" : "请先激活软件后再执行锁定。")
+                Text(activated ? "写入 IMS 注册代码，并锁定配置文件与 Carrier Bundles 四个目录 · 完成后重启设备生效" : "请先激活软件后再执行锁定。")
             }
 
             Section {
@@ -180,7 +182,38 @@ struct IPCCLockView: View {
                 }
                 .disabled(busy || !activated || plistPath.isEmpty)
             } footer: {
-                Text(activated ? "解除目录锁定并恢复锁定前的原始配置 · 完成后重启设备生效" : "请先激活软件后再执行还原。")
+                Text(activated ? "解除配置文件与 Carrier Bundles 四个目录的锁定，并恢复锁定前的原始配置 · 完成后重启设备生效" : "请先激活软件后再执行还原。")
+            }
+
+            Section("Carrier Bundles 四目录锁") {
+                Button {
+                    showDirLockConfirm = true
+                } label: {
+                    HStack {
+                        Spacer()
+                        Image(systemName: "folder.fill.badge.person.crop")
+                        Text("仅锁定四个目录")
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                }
+                .disabled(busy || !activated)
+
+                Button {
+                    showDirUnlockConfirm = true
+                } label: {
+                    HStack {
+                        Spacer()
+                        Image(systemName: "folder.fill.badge.plus")
+                        Text("仅解锁四个目录")
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                    .foregroundStyle(.orange)
+                }
+                .disabled(busy || !activated)
+            } footer: {
+                Text("四个目录：BundleLinks、ICCIDCache、Library、Overlay。单独锁定 / 解锁不会改写 IMS 注册代码。")
             }
 
             if let result {
@@ -262,13 +295,25 @@ struct IPCCLockView: View {
             Button("取消", role: .cancel) {}
             Button("锁定", role: .destructive) { performLock() }
         } message: {
-            Text("将修改卡\(slot)的 carrier 配置并锁定目录，请确认路径与 MNC 无误。")
+            Text("将修改卡\(slot)的 carrier 配置，并锁定配置文件及 Carrier Bundles 下的 BundleLinks / ICCIDCache / Library / Overlay 四个目录。请确认路径与 MNC 无误。")
         }
         .alert("确认还原 IPCC？", isPresented: $showRestoreConfirm) {
             Button("取消", role: .cancel) {}
             Button("还原", role: .destructive) { performRestore() }
         } message: {
-            Text("将解除目录锁定并把配置恢复到锁定前的状态。请确认路径无误。")
+            Text("将解除配置文件与 Carrier Bundles 四个目录的锁定，并把配置恢复到锁定前的状态。请确认路径无误。")
+        }
+        .alert("确认锁定四个目录？", isPresented: $showDirLockConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("锁定", role: .destructive) { performDirectoryLock(locked: true) }
+        } message: {
+            Text("将给 BundleLinks、ICCIDCache、Library、Overlay 四个目录加 UF_IMMUTABLE 不可变标志，防止 OTA 覆盖。不会修改 IMS 注册代码。")
+        }
+        .alert("确认解锁四个目录？", isPresented: $showDirUnlockConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("解锁", role: .destructive) { performDirectoryLock(locked: false) }
+        } message: {
+            Text("将解除 BundleLinks、ICCIDCache、Library、Overlay 四个目录的 UF_IMMUTABLE 不可变标志。不会修改 IMS 注册代码。")
         }
     }
 
@@ -325,7 +370,11 @@ struct IPCCLockView: View {
             do {
                 let res = try service.lock(plistPath: plistPath, mnc: mnc)
                 ok = true
-                var text = "卡位：卡\(slot)\n文件：\(res.plistPath)\n目录已锁定：\(res.locked)\n\n写入内容：\n" + res.writtenKeys.joined(separator: "\n") + "\n\n请重启设备生效。"
+                let dirLines = res.directoryStatuses.map { s in
+                    "  \(s.ok ? "✓" : "✗") \(s.name)：\(s.ok ? "已锁定" : s.detail)"
+                }.joined(separator: "\n")
+                let okCount = res.directoryStatuses.filter { $0.ok }.count
+                var text = "卡位：卡\(slot)\n文件：\(res.plistPath)\n配置文件锁：\(res.fileLocked ? "已生效" : "未生效")\nCarrier Bundles 四目录：\(okCount)/\(res.directoryStatuses.count) 已锁定\n\(dirLines)\n\n写入内容：\n" + res.writtenKeys.joined(separator: "\n") + "\n\n请重启设备生效。"
                 if let warning = res.warning { text += "\n\n⚠️ \(warning)" }
                 r = text
             } catch {
@@ -335,6 +384,29 @@ struct IPCCLockView: View {
                 self.busy = false
                 self.result = r
                 if ok { self.locked = true }
+            }
+        }
+    }
+
+    private func performDirectoryLock(locked: Bool) {
+        guard activated else {
+            result = "✗ 请先激活软件后再操作目录锁。"
+            return
+        }
+        busy = true
+        result = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r: String
+            let statuses = locked ? service.lockCarrierDirectories() : service.unlockCarrierDirectories()
+            let okCount = statuses.filter { $0.ok }.count
+            let title = locked ? "四目录锁定完成" : "四目录解锁完成"
+            let lines = statuses.map { s in
+                "  \(s.ok ? "✓" : "✗") \(s.name)：\(s.ok ? (locked ? "已锁定" : "已解锁") : s.detail)\n    \(s.path)"
+            }.joined(separator: "\n")
+            r = "\(title)：\(okCount)/\(statuses.count) 成功\n\(lines)"
+            DispatchQueue.main.async {
+                self.busy = false
+                self.result = r
             }
         }
     }
@@ -353,7 +425,11 @@ struct IPCCLockView: View {
                 let res = try service.restore(plistPath: plistPath)
                 ok = true
                 let source = res.restoredFromBackup ? "已从备份恢复到锁定前的原始状态" : "未找到备份，已移除 IMS 注册键（尽力还原）"
-                r = "✓ 还原成功\n文件：\(res.plistPath)\n目录已解锁：\(res.unlocked)\n方式：\(source)\n\n请重启设备生效。"
+                let dirLines = res.directoryStatuses.map { s in
+                    "  \(s.ok ? "✓" : "✗") \(s.name)：\(s.ok ? "已解锁" : s.detail)"
+                }.joined(separator: "\n")
+                let okCount = res.directoryStatuses.filter { $0.ok }.count
+                r = "✓ 还原成功\n文件：\(res.plistPath)\n配置文件已解锁：\(res.unlocked)\nCarrier Bundles 四目录：\(okCount)/\(res.directoryStatuses.count) 已解锁\n\(dirLines)\n方式：\(source)\n\n请重启设备生效。"
             } catch {
                 r = "✗ 还原失败：\(error.localizedDescription)"
             }
