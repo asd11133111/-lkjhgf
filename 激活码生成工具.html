@@ -2,94 +2,162 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#2f6fed">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>激活码生成工具 · UnlockedIPCC</title>
 <style>
   :root{
     --bg:#f2f3f5; --card:#ffffff; --ink:#1c1e21; --ink2:#65676b;
-    --line:#d9dbdf; --accent:#2f6fed; --accent2:#0a9c5a; --danger:#d13434;
+    --line:#d9dbdf; --accent:#2f6fed; --danger:#d13434;
+    --ok:#0a9c5a; --warn-bg:#fff8e6; --warn-line:#f5dfa0; --warn-ink:#7a5b00;
+    --res-bg:#eef6ff; --res-line:#cfe0ff;
     --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   }
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;padding:32px 16px}
-  .wrap{max-width:720px;margin:0 auto}
-  h1{font-size:22px;font-weight:600;margin-bottom:6px}
-  .sub{color:var(--ink2);font-size:14px;margin-bottom:24px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px;margin-bottom:18px}
-  label{display:block;font-size:13px;font-weight:600;margin-bottom:8px}
-  input,textarea{width:100%;border:1px solid var(--line);border-radius:9px;padding:11px 13px;font-size:15px;font-family:var(--mono);outline:none;background:#fff;color:var(--ink)}
-  input:focus,textarea:focus{border-color:var(--accent)}
-  .hint{font-size:12px;color:var(--ink2);margin-top:6px}
-  .btn{display:inline-block;border:none;border-radius:9px;padding:11px 22px;font-size:15px;font-weight:600;cursor:pointer;color:#fff;background:var(--accent)}
-  .btn:disabled{opacity:.5;cursor:not-allowed}
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#111316; --card:#1c1f23; --ink:#e8eaed; --ink2:#9aa0a6;
+      --line:#343940; --accent:#6aa1ff; --danger:#ff6b6b;
+      --ok:#4ad295; --warn-bg:#3a2e12; --warn-line:#6b5420; --warn-ink:#f0d68a;
+      --res-bg:#132238; --res-line:#274a75;
+    }
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg);color:var(--ink);line-height:1.6;
+    padding:calc(18px + env(safe-area-inset-top)) 14px calc(34px + env(safe-area-inset-bottom));
+  }
+  .wrap{max-width:620px;margin:0 auto}
+  header{margin-bottom:18px}
+  h1{font-size:21px;font-weight:700;letter-spacing:.2px}
+  .sub{color:var(--ink2);font-size:13px;margin-top:4px}
+  .badge{display:inline-block;font-size:11px;font-weight:600;color:var(--accent);
+    border:1px solid var(--accent);border-radius:20px;padding:1px 9px;margin-left:8px;vertical-align:2px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:17px 16px;margin-bottom:14px}
+  label{display:block;font-size:14px;font-weight:600;margin-bottom:8px}
+  input,textarea{
+    width:100%;border:1px solid var(--line);border-radius:10px;
+    padding:13px 14px;font-size:16px;font-family:var(--mono);
+    outline:none;background:var(--card);color:var(--ink);
+  }
+  input:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,111,237,.12)}
+  ::placeholder{color:#9aa0a6}
+  .hint{font-size:12px;color:var(--ink2);margin-top:7px;line-height:1.5}
+  .btn{
+    display:flex;align-items:center;justify-content:center;gap:7px;
+    width:100%;min-height:48px;border:none;border-radius:10px;
+    padding:12px 18px;font-size:16px;font-weight:600;cursor:pointer;
+    color:#fff;background:var(--accent);font-family:inherit;
+  }
+  .btn:active{opacity:.82;transform:scale(.99)}
   .btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
-  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:16px}
-  .result{margin-top:18px;padding:18px;border-radius:12px;background:#eef6ff;border:1px solid #cfe0ff;display:none}
-  .result .code{font-family:var(--mono);font-size:26px;font-weight:700;letter-spacing:1px;color:var(--accent);word-break:break-all}
-  .warn{background:#fff8e6;border:1px solid #f5dfa0;border-radius:12px;padding:14px 16px;font-size:13px;color:#7a5b00;margin-bottom:18px}
-  .err{color:var(--danger);font-size:13px;margin-top:10px;display:none}
+  .btn.gray{background:transparent;color:var(--ink2);border:1px solid var(--line)}
+  .btn.sm{min-height:42px;width:auto;padding:9px 16px;font-size:14px}
+  .row{display:flex;gap:10px;margin-top:14px}
+  .row .btn{flex:1}
+  .secret-row{display:flex;gap:8px;align-items:stretch}
+  .secret-row input{flex:1;min-width:0}
+  .secret-row .btn{width:auto;flex:0 0 auto;min-height:48px;padding:0 14px;font-size:14px}
+  .result{margin-top:16px;padding:16px;border-radius:12px;background:var(--res-bg);border:1px solid var(--res-line);display:none}
+  .result .cap{font-size:12px;color:var(--ink2);margin-bottom:9px}
+  .result .code{
+    font-family:var(--mono);font-size:clamp(19px,5.4vw,26px);font-weight:700;
+    letter-spacing:.5px;color:var(--accent);word-break:break-all;line-height:1.35;
+    user-select:all;-webkit-user-select:all;cursor:pointer;padding:8px 0;
+  }
+  .result .code:active{opacity:.7}
+  .warn{background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:12px;
+    padding:13px 14px;font-size:12.5px;color:var(--warn-ink);margin-bottom:14px;line-height:1.55}
+  .err{color:var(--danger);font-size:13px;margin-top:11px;display:none}
   .steps{font-size:13px;color:var(--ink2);padding-left:20px}
-  .steps li{margin-bottom:6px}
-  .secret-row{display:flex;gap:8px;align-items:center}
-  .secret-row input{flex:1}
-  code{background:#eef0f2;padding:1px 5px;border-radius:4px;font-family:var(--mono);font-size:12px}
+  .steps li{margin-bottom:8px}
+  code{background:rgba(127,127,127,.14);padding:1px 5px;border-radius:4px;font-family:var(--mono);font-size:12px}
+  details{border:1px solid var(--line);border-radius:12px;margin-bottom:14px;background:var(--card);overflow:hidden}
+  summary{list-style:none;cursor:pointer;padding:15px 16px;font-size:14px;font-weight:600;
+    display:flex;align-items:center;justify-content:space-between;min-height:48px}
+  summary::-webkit-details-marker{display:none}
+  summary::after{content:"＋";color:var(--ink2);font-size:17px;font-weight:400}
+  details[open] summary::after{content:"－"}
+  details .body{padding:0 16px 16px}
+  pre{font-family:var(--mono);font-size:12.5px;white-space:pre-wrap;word-break:break-all;
+    background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:12px;margin-top:12px;display:none;line-height:1.6}
+  .toast{position:fixed;left:50%;bottom:36px;transform:translateX(-50%) translateY(20px);
+    background:rgba(28,30,33,.94);color:#fff;padding:11px 20px;border-radius:24px;font-size:14px;
+    opacity:0;pointer-events:none;transition:.22s;z-index:99;max-width:86vw;text-align:center}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  @media (min-width:600px){
+    body{padding-top:38px}
+    h1{font-size:24px}
+    .card{padding:22px}
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>激活码生成工具</h1>
-  <p class="sub">UnlockedIPCC · 离线一机一码出码 · 双击本文件即可用，无需联网、无需服务器</p>
+  <header>
+    <h1>激活码生成工具<span class="badge">手机版</span></h1>
+    <p class="sub">UnlockedIPCC · 一机一码 · 本地计算，机器码不上传</p>
+  </header>
 
   <div class="warn">
-    密钥 <code>SECRET</code> 必须与 App 内的密钥一致，否则算出的码无法激活。默认密钥已内置；如你改过 App 里的 <code>secret</code>，请在下面同步修改。
+    密钥 <code>SECRET</code> 必须与 App 内的密钥一致，否则算出的码无法激活。默认密钥已内置；如果你改过 App 里的 <code>secret</code>，请在下面同步修改。
   </div>
 
   <div class="card">
-    <label>密钥 SECRET</label>
+    <label for="secret">密钥 SECRET</label>
     <div class="secret-row">
-      <input id="secret" value="LockIPCC27-2026-activation-key" spellcheck="false">
-      <button class="btn ghost" id="resetSecret">还原默认</button>
+      <input id="secret" type="text" value="LockIPCC27-2026-activation-key" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false">
+      <button type="button" class="btn ghost" id="resetSecret">还原默认</button>
     </div>
-    <div class="hint">App 中对应 <code>ActivationKit.secret</code>，两边必须完全一致。</div>
+    <div class="hint">对应 App 中的 <code>ActivationKit.secret</code>，两边必须完全一致。</div>
   </div>
 
   <div class="card">
-    <label>客户发来的机器码</label>
-    <input id="machine" placeholder="MC-XXXX-XXXX-XXXX" spellcheck="false">
-    <div class="hint">形如 <code>MC-F2LX9K-7Q6V-2753</code>，来自 App 激活页「复制」按钮。</div>
-    <div class="row">
-      <button class="btn" id="gen">生成激活码</button>
-      <button class="btn ghost" id="copy">复制结果</button>
-    </div>
+    <label for="machine">客户发来的机器码</label>
+    <input id="machine" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="MC-XXXX-XXXX-XXXX">
+    <div class="hint">形如 <code>MC-F2LX9K-7Q6V-2753</code>，来自 App 激活页的「复制机器码」。可点下面按钮直接粘贴。</div>
+    <button type="button" class="btn gray sm" id="paste" style="margin-top:11px">从剪贴板粘贴机器码</button>
     <div class="err" id="err">请先输入机器码。</div>
+    <div class="row">
+      <button type="button" class="btn" id="gen">生成激活码</button>
+      <button type="button" class="btn ghost" id="copy">复制结果</button>
+    </div>
     <div class="result" id="result">
-      <div style="font-size:13px;color:var(--ink2);margin-bottom:8px">激活码（发给客户）：</div>
+      <div class="cap">激活码（发给客户）· 点一下即可复制</div>
       <div class="code" id="code">—</div>
-      <div class="hint" style="margin-top:10px">有效期：永久 · 仅限该机器码对应设备使用</div>
+      <div class="hint">永久有效 · 仅限该机器码对应设备使用</div>
     </div>
   </div>
 
-  <div class="card">
-    <label>批量生成（可选）</label>
-    <textarea id="batch" rows="5" placeholder="每行一个机器码，例如：&#10;MC-AAAA-BBBB-CCCC&#10;MC-DDDD-EEEE-FFFF" spellcheck="false"></textarea>
-    <div class="row"><button class="btn ghost" id="batchGen">批量生成</button></div>
-    <pre id="batchOut" style="margin-top:14px;font-family:var(--mono);font-size:13px;white-space:pre-wrap;display:none"></pre>
-  </div>
+  <details>
+    <summary>批量生成（可选）</summary>
+    <div class="body">
+      <label for="batch">每行一个机器码</label>
+      <textarea id="batch" rows="5" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="MC-AAAA-BBBB-CCCC&#10;MC-DDDD-EEEE-FFFF"></textarea>
+      <div class="row"><button type="button" class="btn ghost" id="batchGen">批量生成</button>
+      <button type="button" class="btn gray" id="batchCopy">复制全部</button></div>
+      <pre id="batchOut"></pre>
+    </div>
+  </details>
 
   <div class="card">
     <label>使用流程</label>
     <ol class="steps">
-      <li>客户在 App 激活页点「复制」拿到机器码，发给你。</li>
-      <li>你把机器码粘贴到上面，点「生成激活码」。</li>
-      <li>把生成的码发给客户，客户在 App 里输入即激活。</li>
+      <li>客户在 App 激活页点「复制机器码」，发给你。</li>
+      <li>把机器码粘贴到上面，点「生成激活码」。</li>
+      <li>点一下结果即可复制，发给客户输入即可激活。</li>
       <li>码与机器码绑定，换一台设备无效。</li>
     </ol>
   </div>
 </div>
 
+<div class="toast" id="toast"></div>
+
 <script>
 // 纯 JS SHA-256 + HMAC，已用多组向量对照 Node crypto 验证一致。
-// 不依赖 crypto.subtle，双击本文件即可离线使用。
+// 计算全部在本机浏览器完成，不依赖服务器、不上传任何数据。
 var SHA256=(function(){
 var K='428a2f98 71374491 b5c0fbcf e9b5dba5 3956c25b 59f111f1 923f82a4 ab1c5ed5 d807aa98 12835b01 243185be 550c7dc3 72be5d74 80deb1fe 9bdc06a7 c19bf174 e49b69c1 efbe4786 0fc19dc6 240ca1cc 2de92c6f 4a7484aa 5cb0a9dc 76f988da 983e5152 a831c66d b00327c8 bf597fc7 c6e00bf3 d5a79147 06ca6351 14292967 27b70a85 2e1b2138 4d2c6dfc 53380d13 650a7354 766a0abb 81c2c92e 92722c85 a2bfe8a1 a81a664b c24b8b70 c76c51a3 d192e819 d6990624 f40e3585 106aa070 19a4c116 1e376c08 2748774c 34b0bcb5 391c0cb3 4ed8aa4a 5b9cca4f 682e6ff3 748f82ee 78a5636f 84c87814 8cc70208 90befffa a4506ceb bef9a3f7 c67178f2'.split(' ').map(function(x){return parseInt(x,16)});
 function rotr(x,n){return(x>>>n)|(x<<(32-n))}
@@ -124,34 +192,72 @@ function hmacCode(secret,msg){
 }
 
 function normalizeMachine(m){ return m.trim().replace(/\s/g,'').toUpperCase(); }
+var MACHINE_RE=/^MC-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/;
+var _toastTimer=null;
+function toast(msg){
+  var t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(_toastTimer);
+  _toastTimer=setTimeout(function(){t.classList.remove('show')},1800);
+}
+// 手机浏览器兼容的复制：优先异步剪贴板，失败则回退到 execCommand，再失败提示长按。
+function copyText(text){
+  function fallback(){
+    var ta=document.createElement('textarea');
+    ta.value=text;
+    ta.style.cssText='position:fixed;top:0;left:0;opacity:0;font-size:16px';
+    document.body.appendChild(ta);
+    ta.focus(); ta.select(); ta.setSelectionRange(0,text.length);
+    var ok=false;
+    try{ ok=document.execCommand('copy'); }catch(e){}
+    document.body.removeChild(ta);
+    toast(ok?'已复制到剪贴板':'请长按激活码手动复制');
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){toast('已复制到剪贴板')},fallback);
+  } else fallback();
+}
+function flashBtn(btn,text){
+  var old=btn.textContent; btn.textContent=text;
+  setTimeout(function(){btn.textContent=old},1500);
+}
 
-document.getElementById('gen').onclick=function(){
+function generate(){
   var machine=normalizeMachine(document.getElementById('machine').value);
   var secret=document.getElementById('secret').value;
-  document.getElementById('err').style.display='none';
-  if(!/^MC-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(machine)){
-    document.getElementById('err').textContent='机器码格式不对，应形如 MC-XXXX-XXXX-XXXX。';
-    document.getElementById('err').style.display='block';
+  var err=document.getElementById('err');
+  err.style.display='none';
+  if(!MACHINE_RE.test(machine)){
+    err.textContent='机器码格式不对，应形如 MC-XXXX-XXXX-XXXX。';
+    err.style.display='block';
     return;
   }
-  var code=hmacCode(secret, machine);
+  var code=hmacCode(secret,machine);
   document.getElementById('code').textContent=code;
   document.getElementById('result').style.display='block';
   window._lastCode=code;
-};
-
+  document.getElementById('result').scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+document.getElementById('gen').onclick=generate;
+document.getElementById('machine').addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); generate(); }});
+document.getElementById('code').onclick=function(){ if(window._lastCode) copyText(window._lastCode); };
 document.getElementById('copy').onclick=function(){
-  if(!window._lastCode) return;
-  navigator.clipboard.writeText(window._lastCode).then(function(){
-    document.getElementById('copy').textContent='已复制';
-    setTimeout(function(){document.getElementById('copy').textContent='复制结果';},1500);
-  });
+  if(!window._lastCode){ toast('请先生成激活码'); return; }
+  copyText(window._lastCode);
 };
-
+document.getElementById('paste').onclick=function(){
+  var box=document.getElementById('machine');
+  if(navigator.clipboard && navigator.clipboard.readText){
+    navigator.clipboard.readText().then(function(t){
+      if(!t){ toast('剪贴板是空的'); return; }
+      box.value=normalizeMachine(t); toast('已粘贴');
+    },function(){ toast('请长按输入框手动粘贴'); box.focus(); });
+  } else { toast('请长按输入框手动粘贴'); box.focus(); }
+};
 document.getElementById('resetSecret').onclick=function(){
   document.getElementById('secret').value='LockIPCC27-2026-activation-key';
+  toast('已还原默认密钥');
 };
-
 document.getElementById('batchGen').onclick=function(){
   var secret=document.getElementById('secret').value;
   var lines=document.getElementById('batch').value.split('\n').map(function(x){return x.trim()}).filter(Boolean);
@@ -160,12 +266,16 @@ document.getElementById('batchGen').onclick=function(){
   var results=[];
   for(var i=0;i<lines.length;i++){
     var m=normalizeMachine(lines[i]);
-    if(!/^MC-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(m)){ results.push(lines[i]+'  ->  格式错误'); continue; }
-    var code=hmacCode(secret,m);
-    results.push(m+'  ->  '+code);
+    if(!MACHINE_RE.test(m)){ results.push(lines[i]+'  ->  格式错误'); continue; }
+    results.push(m+'  ->  '+hmacCode(secret,m));
   }
   outEl.textContent=results.join('\n');
   outEl.style.display='block';
+};
+document.getElementById('batchCopy').onclick=function(){
+  var txt=document.getElementById('batchOut').textContent;
+  if(!txt){ toast('请先批量生成'); return; }
+  copyText(txt);
 };
 </script>
 </body>
