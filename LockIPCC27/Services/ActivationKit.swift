@@ -177,4 +177,31 @@ enum ActivationKit {
         }
         return normalize(input) == normalize(expectedCode(for: machineCode()))
     }
+
+    // MARK: - 使用记录上报
+    // 激活成功后把设备信息上报到云端后台，供开发者统计使用情况。
+    // 说明：iOS 不向普通 App 提供真实序列号，serial 字段为硬件指纹派生标识。
+    // 上报失败完全静默，绝不影响本地激活与锁定功能。
+    private static let reportURL = "https://uipcc-usage.app.workbuddy.host/api/report?sharecode=O6LTYCWWNZ"
+    private static let reportKey = "uipcc-report-2026"
+
+    static func reportActivation() {
+        let payload: [String: Any] = [
+            "key": reportKey,
+            "machine": machineCode(),
+            "model": modelName(),
+            "identifier": machineIdentifier(),
+            "os": osVersion(),
+            "serial": serialDisplay(),
+            "appver": (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0"
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let url = URL(string: reportURL) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 8
+        req.httpBody = data
+        URLSession.shared.dataTask(with: req).resume()
+    }
 }
