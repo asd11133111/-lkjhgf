@@ -26,9 +26,16 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
             https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-bin"
-          chmod +x "$RUNNER_TEMP/xcodegen-bin/xcodegen"
-          echo "$RUNNER_TEMP/xcodegen-bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/xcodegen-bin/xcodegen" --version
+          echo "解压内容："
+          find "$RUNNER_TEMP/xcodegen-bin" -maxdepth 3 -type f
+          # 找到真正的可执行文件（可能在子目录里）
+          XG=$(find "$RUNNER_TEMP/xcodegen-bin" -type f -name xcodegen | head -1)
+          if [ -z "$XG" ]; then
+            echo "未找到 xcodegen 可执行文件"; exit 1
+          fi
+          chmod +x "$XG"
+          echo "$(dirname "$XG")" >> "$GITHUB_PATH"
+          "$XG" --version
 
       - name: Generate Xcode project
         run: xcodegen generate
