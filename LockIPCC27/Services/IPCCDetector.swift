@@ -1,6 +1,6 @@
 //
 //  IPCCDetector.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  自动检测当前设备的 carrier 配置文件：
 //    扫描 /private/var/mobile/Library/Carrier Bundles/Overlay/
