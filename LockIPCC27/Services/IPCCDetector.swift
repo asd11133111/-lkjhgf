@@ -152,6 +152,48 @@ final class IPCCDetector {
         }
     }
 
+    /// 排障诊断：导出 BundleLinks / 在用卡槽识别相关的原始信息，供定位问题。
+    /// 覆盖多个可能的路径，兼容不同 iOS 版本的结构差异。纯只读，不影响功能。
+    func diagnostics() -> String {
+        let fs = FileSystemService.shared
+        var out: [String] = ["=== IPCC 检测诊断 ==="]
+
+        let candidates = [
+            "/private/var/mobile/Library/Carrier Bundles",
+            overlayDir,
+            bundleLinksDir,
+            "/private/var/mobile/Library/Carrier Bundles/BundleLinks"
+        ]
+        var seen = Set<String>()
+        for path in candidates {
+            guard seen.insert(path).inserted else { continue }
+            out.append("")
+            out.append("[\(path)]")
+            _ = AccessManager.shared.provider.ensureAccess(for: path)
+            do {
+                let items = try fs.listDirectory(at: path)
+                out.append("条目数：\(items.count)")
+                for item in items.prefix(80) {
+                    // Overlay 下 carrier plist 很多，诊断只列非 carrier 项（链接通常在其中）
+                    if path == overlayDir && item.name.hasPrefix("device+carrier+") { continue }
+                    let kind = item.isSymlink ? "链接" : (item.isDirectory ? "目录" : "文件")
+                    var line = "  \(kind) \(item.name)"
+                    if item.isSymlink {
+                        if let target = fs.readSymlink(at: item.path) {
+                            line += "  =>  \(target)"
+                        } else {
+                            line += "  =>  readlink失败(\(String(cString: strerror(errno))))"
+                        }
+                    }
+                    out.append(line)
+                }
+            } catch {
+                out.append("  列出失败：\(error.localizedDescription)")
+            }
+        }
+        return out.joined(separator: "\n")
+    }
+
     /// 解析文件名：device+carrier+46001+D74+64.0.plist
     /// 兼容带 g 后缀的板号（如 D53g...）以及多段字段
     private func parse(fileName: String, path: String) -> CarrierProfile? {
