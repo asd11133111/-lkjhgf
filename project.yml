@@ -1,7 +1,7 @@
 # XcodeGen 工程定义
 # 生成方式见 README.md：brew install xcodegen && xcodegen generate
 
-name: LockIPCC27
+name: UnlockedIPCC
 options:
   bundleIdPrefix: com.yourteam
   deploymentTarget:
@@ -16,7 +16,7 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: ""          # <- 改成你自己的 Team ID
-    PRODUCT_BUNDLE_IDENTIFIER: com.yourteam.lockipcc27
+    PRODUCT_BUNDLE_IDENTIFIER: com.yourteam.unlockedipcc
     ENABLE_BITCODE: false
     SWIFT_EMIT_LOC_STRINGS: true
     SWIFT_OBJC_BRIDGING_HEADER: LockIPCC27/Exploit/Hotd0g/Hotd0g-Bridging-Header.h
@@ -32,7 +32,7 @@ settings:
       SWIFT_COMPILATION_MODE: wholemodule
 
 targets:
-  LockIPCC27:
+  UnlockedIPCC:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
@@ -45,8 +45,8 @@ targets:
     info:
       path: LockIPCC27/Resources/Info.plist
       properties:
-        CFBundleDisplayName: LockIPCC27
-        CFBundleIdentifier: com.yourteam.lockipcc27
+        CFBundleDisplayName: UnlockedIPCC
+        CFBundleIdentifier: com.yourteam.unlockedipcc
         CFBundleVersion: "1.0"
         CFBundleShortVersionString: "1.0"
         UILaunchScreen: {}
