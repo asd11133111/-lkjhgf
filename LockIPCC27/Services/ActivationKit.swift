@@ -16,7 +16,7 @@ enum ActivationKit {
 
     // MARK: - 密钥（必须与出码工具里的密钥一致）
     // 修改这里后，出码工具里的 SECRET 也要同步修改，否则两边算出的码对不上。
-    static let secret = "UnlockedIPCC-2026-activation-key"
+    static let secret = "LockIPCC27-2026-activation-key"
 
     // MARK: - 机型代号 → 商品名（常见型号，未列出的显示代号本身）
     private static let modelMap: [String: String] = [
