@@ -149,6 +149,21 @@ final class FileSystemService {
         }
     }
 
+    /// 读取符号链接指向的目标路径（不解析、不跟随），失败返回 nil。
+    /// 用于识别 `BundleLinks/Carrier1Bundle` / `Carrier2Bundle` 当前指向哪个配置文件。
+    func readSymlink(at path: String) -> String? {
+        ensure(path)
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+        let count = buffer.withUnsafeMutableBufferPointer { buf -> Int in
+            path.withCString { p in
+                readlink(p, buf.baseAddress, buf.count)
+            }
+        }
+        guard count > 0 else { return nil }
+        buffer[count] = 0
+        return String(cString: buffer)
+    }
+
     // MARK: 读写文件
 
     func readData(at path: String) throws -> Data {
