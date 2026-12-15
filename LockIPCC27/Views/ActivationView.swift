@@ -2,34 +2,31 @@
 //  ActivationView.swift
 //  LockIPCC27
 //
-//  激活界面：一机一码。
-//  1) 展示本机机器码，用户发给开发者；
-//  2) 开发者在后台按机器码出激活码；
-//  3) 用户输入激活码，激活后展示机型 / 系统版本 / 序列号。
-//  当前为界面演示：机器码与设备信息用示例数据，校验需接入服务端。
+//  激活界面：离线一机一码。
+//  1) 展示本机机器码，发给开发者；
+//  2) 开发者用出码工具按机器码+密钥算出激活码；
+//  3) 用户输入激活码，本 App 用同一算法校验，通过后展示设备信息。
+//  结果本地持久化，重启后仍为已激活。
 //
 
 import SwiftUI
 
 struct ActivationView: View {
+    @AppStorage("lockipcc.activated") private var activated: Bool = false
     @State private var code: String = ""
-    @State private var activated: Bool = false
+    @State private var showError: Bool = false
 
-    // 示例数据（真实场景由服务端按机器码返回）
-    private let machineCode = "MC-F2LX9K-7Q6V-2753"
-    private let modelName = "iPhone 16 Pro Max"
-    private let osVersion = "iOS 27.3 beta (25D5217d)"
-    private let serialNumber = "F2LX9K7Q6V8D"
+    private let machine = ActivationKit.machineCode()
 
     var body: some View {
         List {
             Section {
                 HStack {
-                    Text(machineCode)
+                    Text(machine)
                         .font(.system(.body, design: .monospaced))
                         .textSelection(.enabled)
                     Spacer()
-                    Button("复制") { UIPasteboard.general.string = machineCode }
+                    Button("复制") { UIPasteboard.general.string = machine }
                 }
             } header: {
                 Text("本机机器码（发给开发者获取激活码）")
@@ -37,34 +34,53 @@ struct ActivationView: View {
                 Text("一机一码 · 激活码与本机绑定，换机无效。")
             }
 
-            Section {
-                TextField("例如 ABCD-EFGH-IJKL", text: $code)
-                    .autocapitalization(.allCharacters)
-                    .disableAutocorrection(true)
-                Button("激活") {
-                    if !code.trimmingCharacters(in: .whitespaces).isEmpty {
-                        activated = true
+            if !activated {
+                Section {
+                    TextField("XXXX-XXXX-XXXX-XXXX", text: $code)
+                        .autocapitalization(.allCharacters)
+                        .disableAutocorrection(true)
+                        .textContentType(.oneTimeCode)
+                    Button("激活") { performActivate() }
+                        .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if showError {
+                        Text("激活码无效，请确认与本机机器码匹配。")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
                     }
+                } header: {
+                    Text("输入激活码")
                 }
-            } header: {
-                Text("输入激活码")
             }
 
             if activated {
                 Section {
-                    InfoRow(title: "机型", value: modelName)
-                    InfoRow(title: "系统版本", value: osVersion)
-                    InfoRow(title: "序列号", value: serialNumber)
+                    InfoRow(title: "机型", value: ActivationKit.modelName())
+                    InfoRow(title: "系统版本", value: ActivationKit.osVersion())
+                    InfoRow(title: "序列号", value: ActivationKit.serialDisplay())
                     InfoRow(title: "激活状态", value: "已激活（绑定本机）")
                 } header: {
                     Text("激活成功 · 设备信息")
-                } footer: {
-                    Text("演示数据，真实激活需接入服务端校验。")
+                }
+                Section {
+                    Button("退出登录 / 清除激活") {
+                        activated = false
+                        code = ""
+                    }
+                    .foregroundStyle(.red)
                 }
             }
         }
         .navigationTitle("软件激活")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func performActivate() {
+        if ActivationKit.verify(code) {
+            activated = true
+            showError = false
+        } else {
+            showError = true
+        }
     }
 }
 

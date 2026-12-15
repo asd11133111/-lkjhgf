@@ -1,0 +1,34 @@
+# ---- Xcode / 编译产物 ----
+.build/
+DerivedData/
+*.xcworkspace/
+xcuserdata/
+*.xcuserdatad/
+*.xcodeproj/project.xcworkspace/
+*.xcodeproj/xcuserdata/
+
+# ---- 归档与安装包 ----
+*.ipa
+*.xcarchive
+*.app/
+
+# ---- 签名材料（绝不能提交到仓库）----
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+*.key
+*.pem
+*.certSigningRequest
+*.provisionprofile
+
+# ---- 系统 / 编辑器 ----
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# ---- 日志 / 临时 ----
+*.log
+*.tmp

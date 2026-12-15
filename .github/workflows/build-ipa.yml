@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15          # GitHub 提供的 macOS 虚拟机，自带 Xcode
+    runs-on: macos-15-intel    # Intel Runner，避开 macos-15/macos-latest 的 arm64 拥堵排队
 
     steps:
       - name: Checkout

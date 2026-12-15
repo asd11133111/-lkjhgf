@@ -1,0 +1,10 @@
+# 强制文本文件在仓库和 checkout 时使用 LF 行尾，
+# 保证 GitHub Actions(macOS) 上的 sed 签名注入能正确匹配。
+* text=auto eol=lf
+
+*.m      text eol=lf
+*.h      text eol=lf
+*.swift  text eol=lf
+*.yml    text eol=lf
+*.plist  text eol=lf
+*.md     text eol=lf
