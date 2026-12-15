@@ -82,6 +82,24 @@ final class IPCCLockService {
         ("Overlay",     "/private/var/mobile/Library/Carrier Bundles/Overlay")
     ]
 
+    /// 供界面读取真实锁定状态：四个 Carrier Bundles 目录路径
+    var carrierDirectoryPaths: [String] {
+        carrierDirs.map { $0.path }
+    }
+
+    /// 读取某个路径当前是否带 UF_IMMUTABLE（用户级不可变）标志
+    func isUserImmutable(at path: String) -> Bool {
+        guard let flags = try? fs.flags(at: path) else { return false }
+        return (flags & UInt32(FileFlags.userImmutable)) != 0
+    }
+
+    /// 从文件系统回读当前锁定状态，用于 App 启动 / 操作后刷新界面顶部状态灯
+    func currentLockStatus(plistPath: String?) -> (fileLocked: Bool, dirLockedCount: Int, dirTotal: Int) {
+        let fileLocked = plistPath.map { isUserImmutable(at: $0) } ?? false
+        let dirLockedCount = carrierDirectoryPaths.filter { isUserImmutable(at: $0) }.count
+        return (fileLocked, dirLockedCount, carrierDirectoryPaths.count)
+    }
+
     /// 一键锁 IPCC
     /// - Parameters:
     ///   - plistPath: carrier 配置 plist 的完整路径（用户确认过的实际路径）
