@@ -1,6 +1,6 @@
 //
 //  FileBrowserView.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  文件浏览器主界面，对应原 App 的 FileBrowserView。
 //  支持：路径输入、目录浏览、锁定/解锁、权限编辑、新建符号链接、
