@@ -1,6 +1,6 @@
 //
 //  ContentView.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  主界面：打开即锁 IPCC 面板，另有关于页。激活入口在锁 IPCC 页右上角。
 //
