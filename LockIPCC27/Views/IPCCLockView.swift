@@ -1,0 +1,269 @@
+//
+//  IPCCLockView.swift
+//  LockIPCC27
+//
+//  主界面（默认页）：IPCC 锁定面板。选卡位、填 MNC 与配置路径，
+//  一键写入 IMS 注册代码并锁定目录。右上角钥匙入口进入软件激活。
+//
+
+import SwiftUI
+
+struct IPCCLockView: View {
+    @State private var slot: Int = 1
+    @State private var mnc: String = "001"
+    @State private var plistPath: String = ""
+    @State private var busy = false
+    @State private var result: String?
+    @State private var locked = false
+    @State private var showConfirm = false
+    @State private var showActivation = false
+    @State private var profiles: [CarrierProfile] = []
+    @State private var detectError: String?
+    @State private var detecting = false
+    @State private var showDetectSheet = false
+
+    private let service = IPCCLockService.shared
+    private let detector = IPCCDetector.shared
+
+    var body: some View {
+        List {
+            // Hero
+            Section {
+                VStack(spacing: 10) {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 34))
+                        .foregroundStyle(.white)
+                        .frame(width: 64, height: 64)
+                        .background(Color.white.opacity(0.18))
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                    Text("锁定 IPCC")
+                        .font(.title2).fontWeight(.semibold)
+                    Text("支持 iOS 18.0 – 27.3 beta")
+                        .font(.caption).opacity(0.9)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .background(
+                    LinearGradient(colors: [.blue, Color(.sRGB, red: 0, green: 0.38, blue: 0.8)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+            }
+
+            // Status
+            Section {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(locked ? Color.green : Color.gray)
+                        .frame(width: 12, height: 12)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(locked ? "已锁定" : "未锁定").fontWeight(.semibold)
+                        Text(locked ? "IMS 注册代码已写入 · 目录已锁定" : "尚未写入 IMS 注册代码")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(locked ? "已锁定" : "待锁定")
+                        .font(.caption2)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(locked ? Color.green.opacity(0.14) : Color.gray.opacity(0.14))
+                        .clipShape(Capsule())
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section {
+                Button {
+                    detect()
+                } label: {
+                    HStack {
+                        Spacer()
+                        if detecting { ProgressView() }
+                        Image(systemName: "waveform.path.ecg")
+                        Text(detecting ? "正在扫描设备…" : "自动检测当前设备配置")
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                }
+                .disabled(detecting)
+            } footer: {
+                Text("扫描 Overlay 目录，从配置文件名读出运营商 / 机型 / 版本，自动填好 MNC 与路径（需提权成功）。")
+            }
+
+            if let detectError {
+                Section {
+                    Text(detectError).font(.caption).foregroundStyle(.orange)
+                }
+            }
+
+            Section("锁定设置") {
+                Picker("选择 SIM 卡", selection: $slot) {
+                    Text("卡 1").tag(1)
+                    Text("卡 2").tag(2)
+                }
+                .pickerStyle(.segmented)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("运营商 MNC")
+                        .font(.caption).foregroundStyle(.secondary)
+                    TextField("例如 001", text: $mnc)
+                        .keyboardType(.numberPad)
+                    Text("按自己 SIM 卡填写：联通 46001 填 001，移动 46000 填 000，电信 46011 填 011。填错会导致无高清通话。")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("配置文件路径")
+                        .font(.caption).foregroundStyle(.secondary)
+                    TextField("…/Overlay/device+carrier+46001+D74+64.0.plist", text: $plistPath)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .font(.system(.footnote, design: .monospaced))
+                    Text("目录固定，文件名随运营商(MNC)、机型板号、运营商版本变化。请填设备上看到的完整文件名，勿照抄示例。")
+                        .font(.caption2).foregroundStyle(.orange)
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section {
+                Button {
+                    showConfirm = true
+                } label: {
+                    HStack {
+                        Spacer()
+                        if busy { ProgressView() }
+                        Text(busy ? "正在锁定…" : "一键锁定 IPCC")
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                }
+                .disabled(busy || mnc.isEmpty || plistPath.isEmpty)
+            } footer: {
+                Text("写入 IMS 注册代码并锁定目录 · 完成后重启设备生效")
+            }
+
+            if let result {
+                Section("执行结果") {
+                    Text(result)
+                        .font(.footnote)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .navigationTitle("IPCC 锁定")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showActivation = true } label: {
+                    Image(systemName: "key.fill")
+                }
+            }
+        }
+        .sheet(isPresented: $showActivation) {
+            NavigationStack { ActivationView() }
+        }
+        .sheet(isPresented: $showDetectSheet) {
+            NavigationStack {
+                List {
+                    Section {
+                        Text("检测到以下配置文件，点选一个自动填入。已按运营商版本从新到旧排序。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Section("候选配置") {
+                        ForEach(profiles) { p in
+                            Button {
+                                apply(profile: p)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text(p.displayName).fontWeight(.semibold)
+                                        if p.versionNumber == (profiles.first?.versionNumber ?? 0) {
+                                            Text("最新").font(.caption2)
+                                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                                .background(Color.green.opacity(0.15))
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                    Text(p.name).font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("检测结果")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") { showDetectSheet = false }
+                    }
+                }
+            }
+        }
+        .alert("确认锁定 IPCC？", isPresented: $showConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("锁定", role: .destructive) { performLock() }
+        } message: {
+            Text("将修改卡\(slot)的 carrier 配置并锁定目录，请确认路径与 MNC 无误。")
+        }
+    }
+
+    /// 扫描设备并解析 carrier 配置候选
+    private func detect() {
+        detecting = true
+        detectError = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let found = try detector.detect()
+                DispatchQueue.main.async {
+                    self.detecting = false
+                    self.profiles = found
+                    if found.count == 1 {
+                        // 只有一个候选，直接填入
+                        self.apply(profile: found[0])
+                    } else if found.isEmpty {
+                        self.detectError = "未找到配置文件，请手动填写路径。"
+                    } else {
+                        // 多个候选，弹出列表让用户选
+                        self.showDetectSheet = true
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.detecting = false
+                    self.detectError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// 应用检测到的候选：自动填 MNC 与路径
+    private func apply(profile: CarrierProfile) {
+        if !profile.mnc.isEmpty { mnc = profile.mnc }
+        plistPath = profile.path
+        showDetectSheet = false
+        detectError = nil
+    }
+
+    private func performLock() {
+        busy = true
+        result = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r: String
+            var ok = false
+            do {
+                let res = try service.lock(plistPath: plistPath, mnc: mnc)
+                ok = true
+                r = "卡位：卡\(slot)\n文件：\(res.plistPath)\n目录已锁定：\(res.locked)\n\n写入内容：\n" + res.writtenKeys.joined(separator: "\n") + "\n\n请重启设备生效。"
+            } catch {
+                r = "✗ 失败：\(error.localizedDescription)"
+            }
+            DispatchQueue.main.async {
+                self.busy = false
+                self.result = r
+                if ok { self.locked = true }
+            }
+        }
+    }
+}

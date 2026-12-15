@@ -1,0 +1,60 @@
+# XcodeGen 工程定义
+# 生成方式见 README.md：brew install xcodegen && xcodegen generate
+
+name: LockIPCC27
+options:
+  bundleIdPrefix: com.yourteam
+  deploymentTarget:
+    iOS: "17.0"
+  groupSortPosition: top
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""          # <- 改成你自己的 Team ID
+    PRODUCT_BUNDLE_IDENTIFIER: com.yourteam.lockipcc27
+    ENABLE_BITCODE: false
+    SWIFT_EMIT_LOC_STRINGS: true
+    SWIFT_OBJC_BRIDGING_HEADER: LockIPCC27/Exploit/Hotd0g/Hotd0g-Bridging-Header.h
+    CLANG_ENABLE_MODULES: true
+    GCC_PRECOMPILE_PREFIX_HEADER: false
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: arm64
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      SWIFT_COMPILATION_MODE: wholemodule
+
+targets:
+  LockIPCC27:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: LockIPCC27
+        excludes:
+          - "Resources/**/*.md"
+    resources:
+      - path: LockIPCC27/Resources/Assets.xcassets
+    info:
+      path: LockIPCC27/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: LockIPCC27
+        CFBundleIdentifier: com.yourteam.lockipcc27
+        CFBundleVersion: "1.0"
+        CFBundleShortVersionString: "1.0"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        LSRequiresIPhoneOS: true
+        UIRequiredDeviceCapabilities:
+          - arm64
