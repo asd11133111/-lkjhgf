@@ -25,6 +25,7 @@ struct CarrierProfile: Identifiable, Hashable {
     let board: String         // 机型板号，如 D74
     let version: String       // 运营商版本，如 64.0
     let isDefault: Bool       // 是否为 Default 兜底文件
+    var inUseSlot: Int?       // 当前被 BundleLinks 指向、正在使用的卡位（1 / 2），识别不到为 nil
 
     var id: String { path }
 
@@ -74,7 +75,7 @@ final class IPCCDetector {
             throw IPCCDetectError.accessDenied(overlayDir)
         }
 
-        let profiles = items.compactMap { item -> CarrierProfile? in
+        var profiles = items.compactMap { item -> CarrierProfile? in
             guard !item.isDirectory, item.name.hasPrefix("device+carrier+"),
                   item.name.hasSuffix(".plist") else { return nil }
             return parse(fileName: item.name, path: item.path)
@@ -84,10 +85,70 @@ final class IPCCDetector {
             throw IPCCDetectError.noCarrierFile(overlayDir)
         }
 
-        // Default 兜底排在最后；其余按版本号从高到低
+        // 读取 BundleLinks 的符号链接，标记当前卡 1 / 卡 2 正在用哪个配置
+        markActiveSlots(in: &profiles)
+
+        // Default 兜底排在最后；在用卡槽优先；其余按版本号从高到低
         return profiles.sorted {
+            if $0.inUseSlot != nil && $1.inUseSlot == nil { return true }
+            if $0.inUseSlot == nil && $1.inUseSlot != nil { return false }
             if $0.isDefault != $1.isDefault { return !$0.isDefault }
             return $0.versionNumber > $1.versionNumber
+        }
+    }
+
+    /// BundleLinks 目录：iOS 用这里的符号链接指向各卡槽当前生效的 carrier bundle。
+    /// 常见形态：Overlay/BundleLinks/Carrier1Bundle -> device+carrier+46011+D27+73.0.plist
+    /// 或指向一个 .bundle 目录，目标里通常带运营商编号 / 板号 / 版本。
+    private let bundleLinksDir = "/private/var/mobile/Library/Carrier Bundles/Overlay/BundleLinks"
+
+    /// 读取符号链接目标，与目标文件名 / 路径比对，给命中的候选打上 inUseSlot。
+    /// 任何一步失败都静默跳过——这是增强提示，绝不能影响原有的候选列表。
+    private func markActiveSlots(in profiles: inout [CarrierProfile]) {
+        let fs = FileSystemService.shared
+        _ = AccessManager.shared.provider.ensureAccess(for: bundleLinksDir)
+        guard let links = try? fs.listDirectory(at: bundleLinksDir) else { return }
+
+        // 每张卡可能有多个别名，覆盖不同 iOS 版本的命名
+        let alias: [String: Int] = [
+            "Carrier1Bundle": 1, "Carrier1.bundle": 1, "carrier1bundle": 1, "carrier1": 1,
+            "Carrier2Bundle": 2, "Carrier2.bundle": 2, "carrier2bundle": 2, "carrier2": 2
+        ]
+
+        // 先解析出每个卡槽的链接目标
+        var slotTargets: [(slot: Int, target: String)] = []
+        for link in links where link.isSymlink {
+            let slot = alias[link.name] ?? alias[link.name.lowercased()]
+            guard let slot else { continue }
+            if let target = fs.readSymlink(at: link.path) {
+                slotTargets.append((slot, target))
+            }
+        }
+
+        // 再用索引遍历候选打分，避免 inout 数组迭代时修改的隐患
+        for (slot, target) in slotTargets {
+            let targetName = (target as NSString).lastPathComponent
+            var bestIdx: Int?
+            var bestScore = 0
+            for i in profiles.indices where profiles[i].inUseSlot == nil {
+                let p = profiles[i]
+                var score = 0
+                if p.name == targetName { score = 3 }
+                else if !targetName.isEmpty && targetName.contains(p.name) { score = 3 }
+                else {
+                    let full = "46\(p.mnc)"            // 如 46011
+                    if !p.mnc.isEmpty && target.contains(full) { score += 2 }
+                    if target.contains(p.board) { score += 1 }
+                    if target.contains(p.version) { score += 1 }
+                }
+                if score > bestScore {
+                    bestScore = score
+                    bestIdx = i
+                }
+            }
+            if let idx = bestIdx {
+                profiles[idx].inUseSlot = slot
+            }
         }
     }
 
@@ -119,7 +180,8 @@ final class IPCCDetector {
             mnc: mnc,
             board: board,
             version: version,
-            isDefault: isDefault
+            isDefault: isDefault,
+            inUseSlot: nil
         )
     }
 }
