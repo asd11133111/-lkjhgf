@@ -43,11 +43,11 @@ jobs:
       # ---------- 编译归档（禁用签名） ----------
       - name: Build archive (unsigned)
         run: |
-          xcodebuild -project LockIPCC27.xcodeproj \
-            -scheme LockIPCC27 \
+          xcodebuild -project UnlockedIPCC.xcodeproj \
+            -scheme UnlockedIPCC \
             -configuration Release \
             -destination "generic/platform=iOS" \
-            -archivePath "$RUNNER_TEMP/LockIPCC27.xcarchive" \
+            -archivePath "$RUNNER_TEMP/UnlockedIPCC.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -56,21 +56,21 @@ jobs:
       # ---------- 手动打包成 IPA ----------
       - name: Pack unsigned IPA
         run: |
-          APP="$RUNNER_TEMP/LockIPCC27.xcarchive/Products/Applications/LockIPCC27.app"
+          APP="$RUNNER_TEMP/UnlockedIPCC.xcarchive/Products/Applications/UnlockedIPCC.app"
           if [ ! -d "$APP" ]; then
             echo "未找到 .app，归档目录内容如下："
-            find "$RUNNER_TEMP/LockIPCC27.xcarchive/Products" -maxdepth 4 || true
+            find "$RUNNER_TEMP/UnlockedIPCC.xcarchive/Products" -maxdepth 4 || true
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/build/Payload"
           cp -R "$APP" "$RUNNER_TEMP/build/Payload/"
           cd "$RUNNER_TEMP/build"
-          zip -qry "$RUNNER_TEMP/LockIPCC27-unsigned.ipa" Payload
-          ls -lh "$RUNNER_TEMP/LockIPCC27-unsigned.ipa"
+          zip -qry "$RUNNER_TEMP/UnlockedIPCC-unsigned.ipa" Payload
+          ls -lh "$RUNNER_TEMP/UnlockedIPCC-unsigned.ipa"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: LockIPCC27-unsigned-IPA
-          path: ${{ runner.temp }}/LockIPCC27-unsigned.ipa
+          name: UnlockedIPCC-unsigned-IPA
+          path: ${{ runner.temp }}/UnlockedIPCC-unsigned.ipa
           if-no-files-found: error
