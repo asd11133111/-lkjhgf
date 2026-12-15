@@ -1,6 +1,6 @@
 //
 //  PlistEditor.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  Plist 编辑器，对应原 App 的 PlistEditor / PlistDocument。
 //  递归展示 plist 树，可编辑字符串/数字/布尔，并可保存回文件。
