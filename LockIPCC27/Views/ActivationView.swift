@@ -1,6 +1,6 @@
 //
 //  ActivationView.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  激活界面：离线一机一码。
 //  1) 展示本机机器码，发给开发者；
