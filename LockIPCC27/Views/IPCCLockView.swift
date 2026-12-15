@@ -283,7 +283,7 @@ struct IPCCLockView: View {
     }
 
     private var directorySection: some View {
-        Section("Carrier Bundles 四目录锁") {
+        Section {
             Button {
                 showDirLockConfirm = true
             } label: {
@@ -310,6 +310,8 @@ struct IPCCLockView: View {
                 .foregroundStyle(.orange)
             }
             .disabled(busy || !activated)
+        } header: {
+            Text("Carrier Bundles 四目录锁")
         } footer: {
             Text("四个目录：BundleLinks、ICCIDCache、Library、Overlay。单独锁定 / 解锁不会改写 IMS 注册代码。")
         }
