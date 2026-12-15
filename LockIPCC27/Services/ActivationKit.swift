@@ -78,7 +78,7 @@ enum ActivationKit {
         return String(cString: buf2)
     }
 
-    /// 序列号：iOS 无公开 API 读取。返回 device ID 派生值作展示占位，
+    /// 序列号：iOS 无公开 API 读取。返回硬件指纹派生值作展示占位，
     /// 真实序列号需 MDM / 私有 API，且涉及隐私，本工程不采集。
     static func serialDisplay() -> String {
         let seed = stableDeviceID() + "-serial"
@@ -88,32 +88,52 @@ enum ActivationKit {
 
     // MARK: - 机器码
 
-    /// 稳定设备 ID：存 Keychain，卸载重装 / 重签名(Bundle ID 变化)后仍不变。
-    /// 不用 IDFV 是因为它随签名证书/Bundle ID 变化，客户更新 App 会导致机器码改变。
-    private static let keychainKey = "com.lockipcc27.deviceUUID"
-
+    /// 稳定设备 ID —— 用设备固有硬件属性算出，属于确定性计算，不存任何状态。
+    ///
+    /// 为什么不再用 Keychain / IDFV / 随机 UUID：
+    ///   - Keychain：条目按 Team ID + Bundle ID 隔离。免费签名（Sideloadly）
+    ///     重装时签名身份或 Bundle ID 一变，旧条目就读不到 → 机器码改变。
+    ///   - IDFV：同样随签名证书 / Bundle ID 变化。
+    ///   - 随机 UUID：一旦存储丢失就只能重新生成，必然变化。
+    /// 硬件属性（机型 / 内存 / CPU / 磁盘容量 / 屏幕）是设备固有的，
+    /// 与签名、Bundle ID、Keychain、安装状态全部无关，删除重装永远算出同一值。
+    ///
+    /// 局限：同型号 + 同存储容量的两台设备硬件维度完全相同，会算出相同机器码。
+    /// 这是免费签名、无服务端方案下的固有权衡；如需严格区分每一台，
+    /// 需要引入服务端下发唯一 token（或读取私有 API 序列号，会拒审）。
     private static func stableDeviceID() -> String {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: keychainKey,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var item: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-           let data = item as? Data,
-           let str = String(data: data, encoding: .utf8) {
-            return str
+        var parts: [String] = []
+
+        // 机型代号，如 iPhone14,2
+        parts.append("dev=\(machineIdentifier())")
+
+        // 物理内存（字节）
+        var mem: Int64 = 0
+        var memLen = MemoryLayout<Int64>.size
+        if sysctlbyname("hw.memsize", &mem, &memLen, nil, 0) == 0 {
+            parts.append("ram=\(mem)")
         }
-        let uuid = UUID().uuidString
-        let add: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: keychainKey,
-            kSecValueData as String: Data(uuid.utf8),
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
-        ]
-        SecItemAdd(add as CFDictionary, nil)
-        return uuid
+
+        // CPU 逻辑核数
+        var cpu: Int32 = 0
+        var cpuLen = MemoryLayout<Int32>.size
+        if sysctlbyname("hw.ncpu", &cpu, &cpuLen, nil, 0) == 0 {
+            parts.append("cpu=\(cpu)")
+        }
+
+        // 数据卷总容量（可区分同型号不同存储版本）
+        var fs = statfs()
+        if statfs("/", &fs) == 0 {
+            let total = Int64(fs.f_blocks) * Int64(fs.f_bsize)
+            parts.append("rom=\(total)")
+        }
+
+        // 屏幕逻辑尺寸 + 缩放
+        let screen = UIScreen.main
+        let size = screen.bounds.size
+        parts.append("scr=\(Int(size.width))x\(Int(size.height))@\(Int(screen.scale))")
+
+        return parts.joined(separator: ";")
     }
 
     /// 机器码：稳定设备 ID 的 SHA256 前 12 位十六进制，格式 MC-XXXX-XXXX-XXXX。
