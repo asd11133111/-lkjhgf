@@ -125,6 +125,21 @@ final class IPCCLockService {
     ///   - mnc: SIM 卡的 MNC，3 位，如 "001"（联通 46001）
     /// - Returns: 执行结果
     func lock(plistPath: String, mnc: String) throws -> IPCCLockResult {
+        // 已锁定的文件：IMS 代码此前已写入，immutable 文件只能拿到只读授权，
+        // 重复写入会误报"系统只授予了只读权限"。直接按已锁定成功返回，跳过写入。
+        if isUserImmutable(at: plistPath) {
+            let bundleDir = (plistPath as NSString).deletingLastPathComponent
+            return IPCCLockResult(
+                plistPath: plistPath,
+                bundleDir: bundleDir,
+                writtenKeys: ["IMS 代码此前已写入，本次跳过重复写入"],
+                fileLocked: true,
+                locked: true,
+                warning: nil,
+                directoryStatuses: lockCarrierDirectories()
+            )
+        }
+
         // 1. 强制对目标 plist 文件本身单独授权（绕过检测时缓存的目录 token，
         //    因为写入需要该文件 inode 的可写 extension，目录 token 不保证覆盖子文件写权限）
         let grant = AccessManager.shared.provider.ensureAccess(for: plistPath, force: true)
@@ -250,6 +265,20 @@ final class IPCCLockService {
                 fileStatuses.append(IPCCBatchFileStatus(
                     name: profile.displayName, path: profile.path, mnc: "",
                     ok: false, skipped: true, detail: "Default 兜底文件无 MNC，已跳过"
+                ))
+                continue
+            }
+
+            // 已锁定的文件：IMS 代码此前已写入，且 immutable 文件只能拿到只读授权，
+            // 重复写入必然报"系统只授予了只读权限"。直接按成功跳过，避免满屏红叉。
+            if isUserImmutable(at: profile.path) {
+                let slotTag = profile.inUseSlot.map { " · 卡\($0)在用" } ?? ""
+                fileStatuses.append(IPCCBatchFileStatus(
+                    name: profile.displayName + slotTag,
+                    path: profile.path,
+                    mnc: profile.mnc,
+                    ok: true, skipped: false,
+                    detail: "已锁定 · IMS 代码此前已写入，跳过重复写入"
                 ))
                 continue
             }
