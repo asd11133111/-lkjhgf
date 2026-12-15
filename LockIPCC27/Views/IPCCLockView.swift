@@ -16,6 +16,7 @@ struct IPCCLockView: View {
     @State private var result: String?
     @State private var locked = false
     @State private var showConfirm = false
+    @State private var showRestoreConfirm = false
     @State private var showActivation = false
     @State private var profiles: [CarrierProfile] = []
     @State private var detectError: String?
@@ -143,6 +144,25 @@ struct IPCCLockView: View {
                 Text("写入 IMS 注册代码并锁定目录 · 完成后重启设备生效")
             }
 
+            Section {
+                Button {
+                    showRestoreConfirm = true
+                } label: {
+                    HStack {
+                        Spacer()
+                        if busy { ProgressView() }
+                        Image(systemName: "arrow.uturn.backward.circle")
+                        Text(busy ? "正在还原…" : "一键还原 IPCC")
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                    .foregroundStyle(.orange)
+                }
+                .disabled(busy || plistPath.isEmpty)
+            } footer: {
+                Text("解除目录锁定并恢复锁定前的原始配置 · 完成后重启设备生效")
+            }
+
             if let result {
                 Section("执行结果") {
                     Text(result)
@@ -207,6 +227,12 @@ struct IPCCLockView: View {
         } message: {
             Text("将修改卡\(slot)的 carrier 配置并锁定目录，请确认路径与 MNC 无误。")
         }
+        .alert("确认还原 IPCC？", isPresented: $showRestoreConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("还原", role: .destructive) { performRestore() }
+        } message: {
+            Text("将解除目录锁定并把配置恢复到锁定前的状态。请确认路径无误。")
+        }
     }
 
     /// 扫描设备并解析 carrier 配置候选
@@ -263,6 +289,28 @@ struct IPCCLockView: View {
                 self.busy = false
                 self.result = r
                 if ok { self.locked = true }
+            }
+        }
+    }
+
+    private func performRestore() {
+        busy = true
+        result = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r: String
+            var ok = false
+            do {
+                let res = try service.restore(plistPath: plistPath)
+                ok = true
+                let source = res.restoredFromBackup ? "已从备份恢复到锁定前的原始状态" : "未找到备份，已移除 IMS 注册键（尽力还原）"
+                r = "✓ 还原成功\n文件：\(res.plistPath)\n目录已解锁：\(res.unlocked)\n方式：\(source)\n\n请重启设备生效。"
+            } catch {
+                r = "✗ 还原失败：\(error.localizedDescription)"
+            }
+            DispatchQueue.main.async {
+                self.busy = false
+                self.result = r
+                if ok { self.locked = false }
             }
         }
     }
