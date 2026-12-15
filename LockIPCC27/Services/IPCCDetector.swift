@@ -98,56 +98,68 @@ final class IPCCDetector {
     }
 
     /// BundleLinks 目录：iOS 用这里的符号链接指向各卡槽当前生效的 carrier bundle。
-    /// 常见形态：Overlay/BundleLinks/Carrier1Bundle -> device+carrier+46011+D27+73.0.plist
-    /// 或指向一个 .bundle 目录，目标里通常带运营商编号 / 板号 / 版本。
-    private let bundleLinksDir = "/private/var/mobile/Library/Carrier Bundles/Overlay/BundleLinks"
+    /// 实测结构：/private/var/mobile/Library/Carrier Bundles/BundleLinks
+    ///   Carrier1Bundle.bundle -> /System/Library/Carrier Bundles/iPhone/46002
+    ///   Carrier2Bundle.bundle -> /System/Library/Carrier Bundles/iPhone/46011
+    /// 同时兼容放在 Overlay/BundleLinks 下的旧结构。取第一个能列出的目录。
+    private let bundleLinksDirs = [
+        "/private/var/mobile/Library/Carrier Bundles/BundleLinks",
+        "/private/var/mobile/Library/Carrier Bundles/Overlay/BundleLinks"
+    ]
 
-    /// 读取符号链接目标，与目标文件名 / 路径比对，给命中的候选打上 inUseSlot。
-    /// 任何一步失败都静默跳过——这是增强提示，绝不能影响原有的候选列表。
+    /// 从符号链接名识别卡位。真实名字是 Carrier1Bundle.bundle / Carrier2Bundle.bundle，
+    /// 同时兼容若干历史命名。OperatorNBundle 是"上一个运营商"记录，刻意不认。
+    private func slot(ofLinkName name: String) -> Int? {
+        let n = name.lowercased()
+        if n.hasPrefix("carrier1") { return 1 }
+        if n.hasPrefix("carrier2") { return 2 }
+        return nil
+    }
+
+    /// 读取符号链接目标，给命中的候选打上 inUseSlot。
+    /// 目标形如 .../iPhone/46002（纯 5 位 46+MNC），直接提取后三位 MNC 精确匹配，
+    /// 不依赖板号 / 版本 / 文件名。任何一步失败都静默跳过——这是增强提示。
     private func markActiveSlots(in profiles: inout [CarrierProfile]) {
         let fs = FileSystemService.shared
-        _ = AccessManager.shared.provider.ensureAccess(for: bundleLinksDir)
-        guard let links = try? fs.listDirectory(at: bundleLinksDir) else { return }
 
-        // 每张卡可能有多个别名，覆盖不同 iOS 版本的命名
-        let alias: [String: Int] = [
-            "Carrier1Bundle": 1, "Carrier1.bundle": 1, "carrier1bundle": 1, "carrier1": 1,
-            "Carrier2Bundle": 2, "Carrier2.bundle": 2, "carrier2bundle": 2, "carrier2": 2
-        ]
-
-        // 先解析出每个卡槽的链接目标
-        var slotTargets: [(slot: Int, target: String)] = []
-        for link in links where link.isSymlink {
-            let slot = alias[link.name] ?? alias[link.name.lowercased()]
-            guard let slot else { continue }
-            if let target = fs.readSymlink(at: link.path) {
-                slotTargets.append((slot, target))
+        // 取第一个能列出、且确实含 carrier 链接的目录
+        var links: [FSItem] = []
+        for dir in bundleLinksDirs {
+            _ = AccessManager.shared.provider.ensureAccess(for: dir)
+            if let items = try? fs.listDirectory(at: dir),
+               items.contains(where: { $0.isSymlink && slot(ofLinkName: $0.name) != nil }) {
+                links = items
+                break
             }
         }
+        guard !links.isEmpty else { return }
 
-        // 再用索引遍历候选打分，避免 inout 数组迭代时修改的隐患
-        for (slot, target) in slotTargets {
-            let targetName = (target as NSString).lastPathComponent
-            var bestIdx: Int?
-            var bestScore = 0
-            for i in profiles.indices where profiles[i].inUseSlot == nil {
-                let p = profiles[i]
-                var score = 0
-                if p.name == targetName { score = 3 }
-                else if !targetName.isEmpty && targetName.contains(p.name) { score = 3 }
-                else {
-                    let full = "46\(p.mnc)"            // 如 46011
-                    if !p.mnc.isEmpty && target.contains(full) { score += 2 }
-                    if target.contains(p.board) { score += 1 }
-                    if target.contains(p.version) { score += 1 }
-                }
-                if score > bestScore {
-                    bestScore = score
-                    bestIdx = i
+        for link in links where link.isSymlink {
+            guard let s = slot(ofLinkName: link.name) else { continue }
+            guard let target = fs.readSymlink(at: link.path) else { continue }
+
+            // 从目标路径提取 MNC：优先匹配末尾的 460xx / 46xxx 数字段
+            let digits = target.components(separatedBy: CharacterSet.decimalDigits.inverted)
+                .filter { $0.count >= 3 }
+            var matchedMNC: String?
+            for d in digits where d.hasPrefix("46") && d.count >= 5 {
+                matchedMNC = String(d.suffix(3))
+                break
+            }
+
+            var matchedIdx: Int?
+            if let mnc = matchedMNC {
+                matchedIdx = profiles.firstIndex { $0.mnc == mnc && $0.inUseSlot == nil }
+            }
+            // 兜底：文件名包含匹配（兼容目标是 device+carrier+... 长文件名的版本）
+            if matchedIdx == nil {
+                let targetName = (target as NSString).lastPathComponent
+                matchedIdx = profiles.firstIndex {
+                    $0.inUseSlot == nil && (!targetName.isEmpty && targetName.contains($0.name))
                 }
             }
-            if let idx = bestIdx {
-                profiles[idx].inUseSlot = slot
+            if let idx = matchedIdx {
+                profiles[idx].inUseSlot = s
             }
         }
     }
@@ -161,8 +173,8 @@ final class IPCCDetector {
         let candidates = [
             "/private/var/mobile/Library/Carrier Bundles",
             overlayDir,
-            bundleLinksDir,
-            "/private/var/mobile/Library/Carrier Bundles/BundleLinks"
+            "/private/var/mobile/Library/Carrier Bundles/BundleLinks",
+            "/private/var/mobile/Library/Carrier Bundles/Overlay/BundleLinks"
         ]
         var seen = Set<String>()
         for path in candidates {
