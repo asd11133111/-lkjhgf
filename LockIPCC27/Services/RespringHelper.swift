@@ -1,6 +1,6 @@
 //
 //  RespringHelper.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  Respring 辅助类，对应原 App 中的 RespringHelper。
 //  原 App 采用 "NeoSpring" 方案：在 WKWebView 里运行一段经过混淆的 JS，
