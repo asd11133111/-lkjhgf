@@ -16,6 +16,8 @@ struct IPCCLockView: View {
     @State private var busy = false
     @State private var result: String?
     @State private var locked = false
+    @State private var fileLocked = false
+    @State private var dirLockedCount = 0
     @State private var showConfirm = false
     @State private var showRestoreConfirm = false
     @State private var showDirLockConfirm = false
@@ -83,6 +85,7 @@ struct IPCCLockView: View {
                     onSelect: { apply(profile: $0) }
                 )
             }
+            .onAppear { refreshLockStatus() }
     }
 
     private var listContent: some View {
@@ -136,28 +139,50 @@ struct IPCCLockView: View {
         Section {
             HStack(spacing: 12) {
                 Circle()
-                    .fill(locked ? Color.green : Color.gray)
+                    .fill(statusColor)
                     .frame(width: 12, height: 12)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(locked ? "已锁定" : "未锁定").fontWeight(.semibold)
+                    Text(statusTitle).fontWeight(.semibold)
                     Text(statusDetail)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(locked ? "已锁定" : "待锁定")
+                Text(statusBadge)
                     .font(.caption2)
                     .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(locked ? Color.green.opacity(0.14) : Color.gray.opacity(0.14))
+                    .background(statusColor.opacity(0.14))
                     .clipShape(Capsule())
             }
             .padding(.vertical, 4)
         }
     }
 
+    private var hasAnyLock: Bool {
+        fileLocked || dirLockedCount > 0
+    }
+
+    private var statusTitle: String {
+        if locked { return "已锁定" }
+        if hasAnyLock { return "部分锁定" }
+        return "未锁定"
+    }
+
+    private var statusBadge: String {
+        if locked { return "已锁定" }
+        if hasAnyLock { return "部分锁定" }
+        return "待锁定"
+    }
+
+    private var statusColor: Color {
+        locked ? .green : (hasAnyLock ? .orange : .gray)
+    }
+
     private var statusDetail: String {
-        locked
-            ? "IMS 注册代码已写入 · 配置文件与 Carrier Bundles 四目录已尝试锁定"
-            : "尚未写入 IMS 注册代码"
+        if hasAnyLock {
+            let file = fileLocked ? "配置文件已锁" : "配置文件未锁"
+            return "\(file) · Carrier Bundles 四目录：\(dirLockedCount)/\(service.carrierDirectoryPaths.count) 已锁定"
+        }
+        return "尚未写入 IMS 注册代码 / 尚未锁定目录"
     }
 
     @ViewBuilder
@@ -364,6 +389,19 @@ struct IPCCLockView: View {
         if let s = profile.inUseSlot { slot = s }
         showDetectSheet = false
         detectError = nil
+        refreshLockStatus()
+    }
+
+    /// 从文件系统回读真实锁定状态，避免“锁上了但界面仍显示待锁定”
+    private func refreshLockStatus() {
+        DispatchQueue.global(qos: .utility).async {
+            let status = service.currentLockStatus(plistPath: plistPath.isEmpty ? nil : plistPath)
+            DispatchQueue.main.async {
+                self.fileLocked = status.fileLocked
+                self.dirLockedCount = status.dirLockedCount
+                self.locked = status.fileLocked || status.dirLockedCount == status.dirTotal
+            }
+        }
     }
 
     // MARK: - 执行操作
@@ -400,6 +438,7 @@ struct IPCCLockView: View {
                 self.busy = false
                 self.result = r
                 if ok { self.locked = true }
+                self.refreshLockStatus()
             }
         }
     }
@@ -422,6 +461,7 @@ struct IPCCLockView: View {
             DispatchQueue.main.async {
                 self.busy = false
                 self.result = r
+                self.refreshLockStatus()
             }
         }
     }
@@ -458,6 +498,7 @@ struct IPCCLockView: View {
                 self.busy = false
                 self.result = r
                 if ok { self.locked = false }
+                self.refreshLockStatus()
             }
         }
     }
