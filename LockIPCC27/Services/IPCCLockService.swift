@@ -123,24 +123,47 @@ final class IPCCLockService {
             throw IPCCLockError.writeFailed(error.localizedDescription + " | 授权: " + grantDiag)
         }
 
-        // 5. 锁定所在目录（防止 OTA 覆盖）——这一步失败不影响 IMS 已写入的事实，
-        //    降级为部分成功，避免用户误以为完全失败而反复重试。
+        // 5. 尽力锁定，防 OTA 覆盖：
+        //    ★ 关键：给【文件本身】加 immutable。不可变文件既不能改也不能删，
+        //      即使父目录可写，OTA 也覆盖不掉——比锁目录更有效、且更可能成功
+        //      （配置文件是 mobile 可写的，而系统目录的标志 mobile 改不了）。
+        //    目录 immutable 作为额外加固，能加就加，加不上不影响文件锁。
         let bundleDir = (plistPath as NSString).deletingLastPathComponent
-        _ = AccessManager.shared.provider.ensureAccess(for: bundleDir)
-        var warning: String?
+        _ = AccessManager.shared.provider.ensureAccess(for: bundleDir, force: true)
+        _ = AccessManager.shared.provider.ensureAccess(for: plistPath, force: true)
+
+        var details: [String] = []
+        var fileLocked = false
         var dirLocked = false
+
+        do {
+            try fs.setLocked(true, at: plistPath)
+            fileLocked = true
+            details.append("文件锁:成功")
+        } catch {
+            details.append("文件锁:失败(\(error.localizedDescription))")
+        }
+
         do {
             try fs.setLocked(true, at: bundleDir)
             dirLocked = true
+            details.append("目录锁:成功")
         } catch {
-            warning = "IMS 注册代码已写入成功，但目录锁定失败（\(error.localizedDescription)）：重启后高清通话应可生效，但 OTA 更新可能覆盖配置。"
+            details.append("目录锁:失败(\(error.localizedDescription))")
         }
+
+        let anyLocked = fileLocked || dirLocked
+        let warning: String? = anyLocked ? nil : (
+            "IMS 注册代码已写入成功，但文件和目录都无法加只读锁（\(details.joined(separator: "；"))）。" +
+            "这是 iOS 权限限制：提权只授予文件读写权限，无法修改不可变标志。" +
+            "重启后高清通话仍可生效；OTA 后需重新锁定。"
+        )
 
         return IPCCLockResult(
             plistPath: plistPath,
             bundleDir: bundleDir,
-            writtenKeys: ["CarrierDomain = \(domain)", "implFormat = imsi@carrierDomain", "impuFormat = imsi@carrierDomain"],
-            locked: dirLocked,
+            writtenKeys: ["CarrierDomain = \(domain)", "implFormat = imsi@carrierDomain", "impuFormat = imsi@carrierDomain"] + details,
+            locked: anyLocked,
             warning: warning
         )
     }
