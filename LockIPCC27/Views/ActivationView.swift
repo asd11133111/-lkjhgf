@@ -78,6 +78,7 @@ struct ActivationView: View {
         if ActivationKit.verify(code) {
             activated = true
             showError = false
+            ActivationKit.reportActivation()
         } else {
             showError = true
         }
