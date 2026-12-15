@@ -18,7 +18,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Select Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | head -1)"
+        run: |
+          # 固定使用已带 iOS 18.0 SDK 的 Xcode 16，避免 Runner 上多版本 Xcode 选择不稳定
+          if [ -d "/Applications/Xcode_16.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_16.app"
+          else
+            sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | head -1)"
+          fi
+          xcodebuild -version
 
       - name: Install xcodegen
         run: |
