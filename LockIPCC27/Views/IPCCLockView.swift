@@ -304,7 +304,9 @@ struct IPCCLockView: View {
             do {
                 let res = try service.lock(plistPath: plistPath, mnc: mnc)
                 ok = true
-                r = "卡位：卡\(slot)\n文件：\(res.plistPath)\n目录已锁定：\(res.locked)\n\n写入内容：\n" + res.writtenKeys.joined(separator: "\n") + "\n\n请重启设备生效。"
+                var text = "卡位：卡\(slot)\n文件：\(res.plistPath)\n目录已锁定：\(res.locked)\n\n写入内容：\n" + res.writtenKeys.joined(separator: "\n") + "\n\n请重启设备生效。"
+                if let warning = res.warning { text += "\n\n⚠️ \(warning)" }
+                r = text
             } catch {
                 r = "✗ 失败：\(error.localizedDescription)"
             }
