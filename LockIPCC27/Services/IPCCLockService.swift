@@ -1,6 +1,6 @@
 //
 //  IPCCLockService.swift
-//  LockIPCC27
+//  UnlockedIPCC
 //
 //  一键锁 IPCC：在卡1/卡2 的 carrier bundle 配置文件里写入 IMS 注册代码，
 //  然后对配置目录加 chflags 不可变标志，防止 OTA 覆盖。
