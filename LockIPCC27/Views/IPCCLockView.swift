@@ -206,7 +206,7 @@ struct IPCCLockView: View {
             NavigationStack {
                 List {
                     Section {
-                        Text("检测到以下配置文件，点选一个自动填入。已按运营商版本从新到旧排序。")
+                        Text("带「卡1在用 / 卡2在用」标记的是当前 SIM 卡槽实际使用的配置，优先选它。其余按版本从新到旧排序。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Section("候选配置") {
@@ -217,12 +217,20 @@ struct IPCCLockView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
                                         Text(p.displayName).fontWeight(.semibold)
+                                        if let s = p.inUseSlot {
+                                            Text("卡\(s)在用").font(.caption2).fontWeight(.semibold)
+                                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                                .foregroundStyle(.white)
+                                                .background(Color.blue)
+                                                .clipShape(Capsule())
+                                        }
                                         if p.versionNumber == (profiles.first?.versionNumber ?? 0) {
                                             Text("最新").font(.caption2)
                                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                                 .background(Color.green.opacity(0.15))
                                                 .clipShape(Capsule())
                                         }
+                                        Spacer()
                                     }
                                     Text(p.name).font(.system(.caption2, design: .monospaced))
                                         .foregroundStyle(.secondary)
@@ -283,10 +291,11 @@ struct IPCCLockView: View {
         }
     }
 
-    /// 应用检测到的候选：自动填 MNC 与路径
+    /// 应用检测到的候选：自动填 MNC、路径；命中在用卡槽时同步卡位
     private func apply(profile: CarrierProfile) {
         if !profile.mnc.isEmpty { mnc = profile.mnc }
         plistPath = profile.path
+        if let s = profile.inUseSlot { slot = s }
         showDetectSheet = false
         detectError = nil
     }
