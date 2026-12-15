@@ -185,15 +185,19 @@ final class FileSystemService {
         return result
     }
 
-    /// POSIX 写入：直接 open(O_TRUNC)+write 目标路径，不经过 Foundation 的
-    /// 临时文件替换机制（那会触发沙盒检查，导致 Overlay 写入被拒）。
+    /// POSIX 写入：对已存在的文件原地覆盖，不创建、不替换。
+    ///
+    /// 关键：hotd0g 授予的是「单个 inode / 目录树」的 sandbox extension。
+    /// `O_CREAT` 会额外要求对【父目录】的写权限，而 extension 只覆盖目标
+    /// 文件本身，于是 open 返回 EPERM —— 这正是「读成功、写失败」的根因。
+    /// 目标 plist 已被检测流程读到，必然存在，所以这里只用 O_WRONLY，
+    /// 写完再用 ftruncate 截掉可能残留的旧字节（plist 变短时）。
     func writeDataPOSIX(_ data: Data, to path: String) throws {
         ensure(path)
-        let fd = path.withCString {
-            open($0, O_WRONLY | O_CREAT | O_TRUNC, mode_t(0o644))
-        }
+        // 不带 O_CREAT：文件必须已经存在
+        let fd = path.withCString { open($0, O_WRONLY) }
         guard fd >= 0 else {
-            throw FileSystemError.operationFailed("写入文件", String(cString: strerror(errno)))
+            throw FileSystemError.operationFailed("写入文件(打开)", String(cString: strerror(errno)))
         }
         defer { close(fd) }
         try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
@@ -209,6 +213,10 @@ final class FileSystemService {
                 }
                 offset += n
             }
+        }
+        // 新内容更短时截断，避免尾部残留旧的 plist 片段
+        if ftruncate(fd, off_t(data.count)) != 0 {
+            throw FileSystemError.operationFailed("截断文件", String(cString: strerror(errno)))
         }
     }
 
