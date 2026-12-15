@@ -43,6 +43,20 @@ enum IPCCLockError: LocalizedError {
     }
 }
 
+/// 锁定时保存的原始文件备份（用于一键还原）
+struct IPCCBackup: Codable {
+    let originalPath: String
+    let originalData: Data
+    let createdAt: Date
+}
+
+/// 一键还原的执行结果
+struct IPCCRestoreResult {
+    let plistPath: String
+    let restoredFromBackup: Bool
+    let unlocked: Bool
+}
+
 final class IPCCLockService {
     static let shared = IPCCLockService()
     private let fs = FileSystemService.shared
@@ -61,6 +75,13 @@ final class IPCCLockService {
 
         // 若该文件之前被锁过（带 immutable 标志），先解锁，否则 open 写入会被拒
         try? fs.setLocked(false, at: plistPath)
+
+        // 锁定前备份原始文件到 App 沙盒（已有备份则不覆盖，保留最初状态）
+        let backupURL = self.backupURL(for: plistPath)
+        if !FileManager.default.fileExists(atPath: backupURL.path) {
+            let backup = IPCCBackup(originalPath: plistPath, originalData: data, createdAt: Date())
+            try? JSONEncoder().encode(backup).write(to: backupURL, options: .atomic)
+        }
 
         var format = PropertyListSerialization.PropertyListFormat.xml
         let obj = try PropertyListSerialization.propertyList(
@@ -100,5 +121,61 @@ final class IPCCLockService {
             writtenKeys: ["CarrierDomain = \(domain)", "implFormat = imsi@carrierDomain", "impuFormat = imsi@carrierDomain"],
             locked: true
         )
+    }
+
+    // MARK: - 一键还原
+
+    /// 还原到锁定前的状态：解除目录锁定 + 写回原始 plist（或移除 IMS 键）
+    func restore(plistPath: String) throws -> IPCCRestoreResult {
+        _ = AccessManager.shared.provider.ensureAccess(for: plistPath)
+
+        let bundleDir = (plistPath as NSString).deletingLastPathComponent
+        _ = AccessManager.shared.provider.ensureAccess(for: bundleDir)
+
+        // 1. 解除目录不可变标志（否则目录内文件无法写入）
+        try? fs.setLocked(false, at: bundleDir)
+        try? fs.setLocked(false, at: plistPath)
+
+        let backupURL = self.backupURL(for: plistPath)
+        let hasBackup = FileManager.default.fileExists(atPath: backupURL.path)
+
+        // 2. 还原文件内容
+        if hasBackup,
+           let backupData = try? Data(contentsOf: backupURL),
+           let backup = try? JSONDecoder().decode(IPCCBackup.self, from: backupData) {
+            // 有备份：直接写回锁定前的原始字节，最忠实
+            try fs.writeDataPOSIX(backup.originalData, to: plistPath)
+        } else {
+            // 无备份兜底：删除三个 IMS 键，尽量恢复
+            let data = try fs.readDataPOSIX(at: plistPath)
+            var format = PropertyListSerialization.PropertyListFormat.xml
+            let obj = try PropertyListSerialization.propertyList(
+                from: data, options: [.mutableContainersAndLeaves], format: &format
+            )
+            guard var root = obj as? [String: Any] else {
+                throw IPCCLockError.invalidPlist(plistPath)
+            }
+            root.removeValue(forKey: "CarrierDomain")
+            root.removeValue(forKey: "implFormat")
+            root.removeValue(forKey: "impuFormat")
+            let outFormat: PropertyListSerialization.PropertyListFormat = (format == .binary) ? .binary : .xml
+            let outData = try PropertyListSerialization.data(fromPropertyList: root, format: outFormat, options: 0)
+            try fs.writeDataPOSIX(outData, to: plistPath)
+        }
+
+        // 3. 删除备份，避免下次误用旧状态
+        if hasBackup { try? FileManager.default.removeItem(at: backupURL) }
+
+        return IPCCRestoreResult(plistPath: plistPath, restoredFromBackup: hasBackup, unlocked: true)
+    }
+
+    /// 备份文件路径：App 文档目录 / IPCCBackups / <路径hash>.backup
+    private func backupURL(for plistPath: String) -> URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = docs.appendingPathComponent("IPCCBackups", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // 用路径做稳定的文件名（十六进制编码，避免特殊字符）
+        let hex = plistPath.utf8.map { String(format: "%02x", $0) }.joined()
+        return dir.appendingPathComponent("backup-\(hex).json")
     }
 }
