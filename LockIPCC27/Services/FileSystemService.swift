@@ -106,8 +106,8 @@ final class FileSystemService {
         } else {
             newFlags &= ~UInt32(FileFlags.userImmutable | FileFlags.systemImmutable)
         }
-        // Darwin 的 chflags 第二个参数是 Int32，而 st_flags 为 UInt32，需按位转换
-        guard chflags(path, Int32(bitPattern: newFlags)) == 0 else {
+        // 该 SDK 的 chflags 第二个参数为 UInt32（__uint32_t）
+        guard chflags(path, newFlags) == 0 else {
             throw FileSystemError.operationFailed(locked ? "锁定" : "解锁", String(cString: strerror(errno)))
         }
     }
