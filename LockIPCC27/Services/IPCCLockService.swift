@@ -56,10 +56,12 @@ final class IPCCLockService {
         // 1. 授权（一次 grant 后进程内 POSIX 调用均生效）
         _ = AccessManager.shared.provider.ensureAccess(for: plistPath)
 
-        // 2. 读取 plist 为可变字典
-        guard let data = FileManager.default.contents(atPath: plistPath) else {
-            throw IPCCLockError.fileNotFound(plistPath)
-        }
+        // 2. 读取 plist 为可变字典（用 POSIX，Foundation API 在授权目录会被沙盒拦截）
+        let data = try fs.readDataPOSIX(at: plistPath)
+
+        // 若该文件之前被锁过（带 immutable 标志），先解锁，否则 open 写入会被拒
+        try? fs.setLocked(false, at: plistPath)
+
         var format = PropertyListSerialization.PropertyListFormat.xml
         let obj = try PropertyListSerialization.propertyList(
             from: data, options: [.mutableContainersAndLeaves], format: &format
@@ -78,7 +80,7 @@ final class IPCCLockService {
         let outFormat: PropertyListSerialization.PropertyListFormat = (format == .binary) ? .binary : .xml
         let outData = try PropertyListSerialization.data(fromPropertyList: root, format: outFormat, options: 0)
         do {
-            try outData.write(to: URL(fileURLWithPath: plistPath))
+            try fs.writeDataPOSIX(outData, to: plistPath)
         } catch {
             throw IPCCLockError.writeFailed(error.localizedDescription)
         }
