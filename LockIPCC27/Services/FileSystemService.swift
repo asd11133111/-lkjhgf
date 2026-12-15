@@ -162,6 +162,56 @@ final class FileSystemService {
         }
     }
 
+    /// POSIX 读取：对 hotd0g 授权目录必须用系统调用，Foundation API 会被沙盒拦截。
+    func readDataPOSIX(at path: String) throws -> Data {
+        ensure(path)
+        let fd = path.withCString { open($0, O_RDONLY) }
+        guard fd >= 0 else {
+            throw FileSystemError.operationFailed("读取文件", String(cString: strerror(errno)))
+        }
+        defer { close(fd) }
+        var result = Data()
+        var buf = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            let n: Int = buf.withUnsafeMutableBytes { raw in
+                read(fd, raw.baseAddress, raw.count)
+            }
+            if n < 0 {
+                throw FileSystemError.operationFailed("读取文件", String(cString: strerror(errno)))
+            }
+            if n == 0 { break }
+            result.append(contentsOf: buf[0..<n])
+        }
+        return result
+    }
+
+    /// POSIX 写入：直接 open(O_TRUNC)+write 目标路径，不经过 Foundation 的
+    /// 临时文件替换机制（那会触发沙盒检查，导致 Overlay 写入被拒）。
+    func writeDataPOSIX(_ data: Data, to path: String) throws {
+        ensure(path)
+        let fd = path.withCString {
+            open($0, O_WRONLY | O_CREAT | O_TRUNC, mode_t(0o644))
+        }
+        guard fd >= 0 else {
+            throw FileSystemError.operationFailed("写入文件", String(cString: strerror(errno)))
+        }
+        defer { close(fd) }
+        try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
+            while offset < raw.count {
+                let n = write(fd, base.advanced(by: offset), raw.count - offset)
+                if n <= 0 {
+                    throw FileSystemError.operationFailed(
+                        "写入文件",
+                        n < 0 ? String(cString: strerror(errno)) : "写入返回 0 字节"
+                    )
+                }
+                offset += n
+            }
+        }
+    }
+
     /// 删除条目（文件或空目录）
     func remove(at path: String) throws {
         ensure(path)
