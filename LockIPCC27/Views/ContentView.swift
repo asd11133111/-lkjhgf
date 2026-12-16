@@ -18,6 +18,13 @@ struct ContentView: View {
             }
 
             NavigationStack {
+                ConfigInspectView()
+            }
+            .tabItem {
+                Label("查看配置", systemImage: "doc.text.magnifyingglass")
+            }
+
+            NavigationStack {
                 AboutView()
             }
             .tabItem {
