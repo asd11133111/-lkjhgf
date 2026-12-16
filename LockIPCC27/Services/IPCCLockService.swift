@@ -31,6 +31,15 @@ struct CarrierDirLockStatus: Identifiable {
     var id: String { path }
 }
 
+/// Carrier Bundles 下单个条目的真实锁定状态（用于界面逐项核查是否已锁成功）
+struct CarrierDirLockDetail: Identifiable {
+    let name: String
+    let path: String
+    let isDirectory: Bool
+    let locked: Bool
+    var id: String { path }
+}
+
 /// 一键锁 IPCC 的执行结果
 struct IPCCLockResult {
     let plistPath: String
@@ -134,6 +143,20 @@ final class IPCCLockService {
         let paths = carrierDirectoryPaths
         let dirLockedCount = paths.filter { isUserImmutable(at: $0) }.count
         return (fileLocked, dirLockedCount, paths.count)
+    }
+
+    /// 逐项回读 Carrier Bundles 下所有可锁条目的真实锁定状态。
+    /// 供界面列表展示每个目录 / 文件的「已锁 / 未锁」，让用户确认锁定是否成功。
+    /// 与加锁逻辑共用 collectCarrierBundleItems()，因此同样跳过符号链接、口径一致。
+    func directoryLockDetails() -> [CarrierDirLockDetail] {
+        collectCarrierBundleItems().map { item in
+            CarrierDirLockDetail(
+                name: item.name,
+                path: item.path,
+                isDirectory: item.isDirectory,
+                locked: isUserImmutable(at: item.path)
+            )
+        }
     }
 
     /// v20 模式：判断某个卡槽是否已按 v20 锁定——即 BundleLinks 链接已指向 QPE/Default.bundle。

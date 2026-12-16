@@ -34,6 +34,7 @@ struct IPCCLockView: View {
     @State private var showDirUnlockConfirm = false
     @State private var showLockAllConfirm = false
     @State private var showActivation = false
+    @State private var dirDetails: [CarrierDirLockDetail] = []
     @State private var profiles: [CarrierProfile] = []
     @State private var detectError: String?
     @State private var detecting = false
@@ -120,6 +121,7 @@ struct IPCCLockView: View {
             slotConfigSection(2)
             lockAllButtonSection
             directorySection
+            dirDetailSection
             resultSection
         }
     }
@@ -344,6 +346,64 @@ struct IPCCLockView: View {
         }
     }
 
+    /// Carrier Bundles 下每个文件/目录的真实锁定状态，逐项回读，供确认是否锁成功
+    private var dirDetailSection: some View {
+        Section {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.shield.fill")
+                    .foregroundStyle(.blue)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("目录锁定状态（逐项回读）").fontWeight(.semibold)
+                    Text("已锁 \(dirDetails.filter { $0.locked }.count) / \(dirDetails.count) · 点刷新重新读取")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    refreshLockStatus()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+            }
+
+            if dirDetails.isEmpty {
+                Text("未读取到目录条目，点右上角刷新重试。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                ForEach(dirDetails) { d in
+                    HStack(spacing: 10) {
+                        Image(systemName: d.locked ? "lock.fill" : "lock.open")
+                            .foregroundStyle(d.locked ? .green : .secondary)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(d.name)
+                                    .font(.system(.footnote, design: .monospaced))
+                                if d.isDirectory {
+                                    Text("目录")
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(d.path)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        Spacer()
+                        Text(d.locked ? "已锁" : "未锁")
+                            .font(.caption2).fontWeight(.semibold)
+                            .foregroundStyle(d.locked ? .green : .orange)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        } header: {
+            Text("Carrier Bundles 目录逐项状态")
+        } footer: {
+            Text("绿色锁=已加只读标志（防 OTA），橙色开锁=未锁。符号链接自动跳过。锁定后点右上角刷新即可确认是否全部锁上。")
+        }
+    }
+
     @ViewBuilder
     private var resultSection: some View {
         if let result {
@@ -408,10 +468,12 @@ struct IPCCLockView: View {
             let f1 = p1.isEmpty ? false : service.isUserImmutable(at: p1)
             let f2 = p2.isEmpty ? false : service.isUserImmutable(at: p2)
             let dirs = service.currentLockStatus(plistPath: nil).dirLockedCount
+            let details = service.directoryLockDetails()
             DispatchQueue.main.async {
                 self.slot1FileLocked = f1
                 self.slot2FileLocked = f2
                 self.dirLockedCount = dirs
+                self.dirDetails = details
             }
         }
     }
