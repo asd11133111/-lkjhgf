@@ -118,6 +118,8 @@ struct IPCCLockView: View {
             detectErrorSection
             slotConfigSection(1)
             slotConfigSection(2)
+            lockAllButtonSection
+            directorySection
             resultSection
         }
     }
@@ -185,12 +187,16 @@ struct IPCCLockView: View {
             .filter { $0 }.count
     }
 
+    private var dirAllLocked: Bool {
+        dirLockedCount > 0 && dirLockedCount == service.carrierDirectoryPaths.count
+    }
+
     private var allLocked: Bool {
-        configuredCards > 0 && lockedCards == configuredCards
+        configuredCards > 0 && lockedCards == configuredCards && dirAllLocked
     }
 
     private var hasAnyLock: Bool {
-        slot1FileLocked || slot2FileLocked
+        slot1FileLocked || slot2FileLocked || dirLockedCount > 0
     }
 
     private var statusTitle: String {
@@ -212,7 +218,7 @@ struct IPCCLockView: View {
     private var statusDetail: String {
         let c1 = slot1.plistPath.isEmpty ? "卡1未配置" : (slot1FileLocked ? "卡1已锁" : "卡1未锁")
         let c2 = slot2.plistPath.isEmpty ? "卡2未配置" : (slot2FileLocked ? "卡2已锁" : "卡2未锁")
-        return "\(c1) · \(c2)"
+        return "\(c1) · \(c2) · 四目录 \(dirLockedCount)/\(service.carrierDirectoryPaths.count)"
     }
 
     @ViewBuilder
@@ -401,9 +407,11 @@ struct IPCCLockView: View {
         DispatchQueue.global(qos: .utility).async {
             let f1 = p1.isEmpty ? false : service.isUserImmutable(at: p1)
             let f2 = p2.isEmpty ? false : service.isUserImmutable(at: p2)
+            let dirs = service.currentLockStatus(plistPath: nil).dirLockedCount
             DispatchQueue.main.async {
                 self.slot1FileLocked = f1
                 self.slot2FileLocked = f2
+                self.dirLockedCount = dirs
             }
         }
     }
