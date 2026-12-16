@@ -158,7 +158,7 @@ final class FileSystemService {
         guard symlink(targetPath, tmp) == 0 else {
             throw FileSystemError.operationFailed("创建临时符号链接", String(cString: strerror(errno)))
         }
-        guard rename(tmp, linkPath) == 0 else {
+        guard Darwin.rename(tmp, linkPath) == 0 else {
             unlink(tmp)
             throw FileSystemError.operationFailed("替换符号链接", String(cString: strerror(errno)))
         }
@@ -168,7 +168,7 @@ final class FileSystemService {
     func rename(from src: String, to dst: String) throws {
         ensure(src)
         ensure(dst)
-        guard rename(src, dst) == 0 else {
+        guard Darwin.rename(src, dst) == 0 else {
             throw FileSystemError.operationFailed("重命名", String(cString: strerror(errno)))
         }
     }
