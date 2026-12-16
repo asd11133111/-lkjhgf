@@ -4,7 +4,7 @@
 //
 //  主界面（默认页）：IPCC 锁定面板。
 //  卡1 / 卡2 各有独立的 MNC 与配置路径，互不覆盖，可分别锁定 / 还原。
-//  另保留「一键锁定（我的卡+四目录）」：只锁填好的卡位文件+四目录，不扫描全部。右上角钥匙入口进入软件激活。
+//  另保留「一键锁定（我的卡+全部目录）」：只给填好的卡位写 IMS 代码，然后锁 Carrier Bundles 下全部文件；不扫描、不改其他配置内容。右上角钥匙入口进入软件激活。
 //
 
 import SwiftUI
@@ -60,23 +60,23 @@ struct IPCCLockView: View {
             } message: {
                 Text("将解除卡\(pendingSlot)配置文件的锁定，并把该文件恢复到锁定前的原始状态。")
             }
-            .alert("确认锁定四个目录？", isPresented: $showDirLockConfirm) {
+            .alert("确认锁定 Carrier Bundles 全部文件？", isPresented: $showDirLockConfirm) {
                 Button("取消", role: .cancel) {}
                 Button("锁定", role: .destructive) { performDirectoryLock(locked: true) }
             } message: {
-                Text("将给 BundleLinks、ICCIDCache、Library、Overlay 四个目录加 UF_IMMUTABLE 不可变标志，防止 OTA 覆盖。不会修改 IMS 注册代码。")
+                Text("将给 Carrier Bundles 目录下的所有子目录和文件加 UF_IMMUTABLE 只读标志，防止 OTA 覆盖。不修改任何文件内容。（符号链接自动跳过）")
             }
-            .alert("确认解锁四个目录？", isPresented: $showDirUnlockConfirm) {
+            .alert("确认解锁 Carrier Bundles 全部文件？", isPresented: $showDirUnlockConfirm) {
                 Button("取消", role: .cancel) {}
                 Button("解锁", role: .destructive) { performDirectoryLock(locked: false) }
             } message: {
-                Text("将解除 BundleLinks、ICCIDCache、Library、Overlay 四个目录的 UF_IMMUTABLE 不可变标志。不会修改 IMS 注册代码。")
+                Text("将解除 Carrier Bundles 目录下所有子目录和文件的 UF_IMMUTABLE 只读标志。不修改任何文件内容。")
             }
-            .alert("确认锁定我的卡+四目录？", isPresented: $showLockAllConfirm) {
+            .alert("确认锁定我的卡+全部目录？", isPresented: $showLockAllConfirm) {
                 Button("取消", role: .cancel) {}
                 Button("锁定", role: .destructive) { performLockAll() }
             } message: {
-                Text("只把上面卡1、卡2 填好的那两个配置文件写入 IMS 注册代码并锁定，然后锁定 Carrier Bundles 四个共享目录。其他配置文件一律不动。请确认卡位无误。")
+                Text("只给上面卡1、卡2 填好的那两个配置文件写入 IMS 注册代码（有几张写几张），然后锁住 Carrier Bundles 下所有文件。其他配置文件的内容一律不动。请确认卡位无误。")
             }
     }
 
@@ -218,7 +218,7 @@ struct IPCCLockView: View {
     private var statusDetail: String {
         let c1 = slot1.plistPath.isEmpty ? "卡1未配置" : (slot1FileLocked ? "卡1已锁" : "卡1未锁")
         let c2 = slot2.plistPath.isEmpty ? "卡2未配置" : (slot2FileLocked ? "卡2已锁" : "卡2未锁")
-        return "\(c1) · \(c2) · 四目录 \(dirLockedCount)/\(service.carrierDirectoryPaths.count)"
+        return "\(c1) · \(c2) · 目录 \(dirLockedCount)/\(service.carrierDirectoryPaths.count)"
     }
 
     @ViewBuilder
@@ -298,14 +298,14 @@ struct IPCCLockView: View {
                     Spacer()
                     if busy { ProgressView() }
                     Image(systemName: "lock.circle.fill")
-                    Text(busy ? "正在锁定…" : "一键锁定（我的卡+四目录）")
+                    Text(busy ? "正在锁定…" : "一键锁定（我的卡+全部目录）")
                         .fontWeight(.semibold)
                     Spacer()
                 }
             }
             .disabled(busy || !activated)
         } footer: {
-            Text(activated ? "只锁定上面卡1、卡2 填好的配置文件（各用自己的 MNC）+ 四个共享目录，其他文件不动。" : "请先激活软件后再执行锁定。")
+            Text(activated ? "只给填好的卡位写 IMS 代码（有几张写几张），再锁住 Carrier Bundles 下全部文件；其他配置内容不动。" : "请先激活软件后再执行锁定。")
         }
     }
 
@@ -317,7 +317,7 @@ struct IPCCLockView: View {
                 HStack {
                     Spacer()
                     Image(systemName: "folder.fill.badge.person.crop")
-                    Text("仅锁定四个目录")
+                    Text("锁定全部目录文件")
                         .fontWeight(.semibold)
                     Spacer()
                 }
@@ -330,7 +330,7 @@ struct IPCCLockView: View {
                 HStack {
                     Spacer()
                     Image(systemName: "folder.fill.badge.plus")
-                    Text("仅解锁四个目录")
+                    Text("解锁全部目录文件")
                         .fontWeight(.semibold)
                     Spacer()
                 }
@@ -338,9 +338,9 @@ struct IPCCLockView: View {
             }
             .disabled(busy || !activated)
         } header: {
-            Text("Carrier Bundles 四目录锁")
+            Text("Carrier Bundles 全部文件锁")
         } footer: {
-            Text("四个目录：BundleLinks、ICCIDCache、Library、Overlay。单独锁定 / 解锁不会改写 IMS 注册代码。")
+            Text("递归锁住 Carrier Bundles 下所有子目录和文件（BundleLinks、ICCIDCache、Library、Overlay 及其内容），防止 OTA 覆盖。符号链接自动跳过。不改写任何文件内容。")
         }
     }
 
@@ -493,7 +493,7 @@ struct IPCCLockView: View {
         }
     }
 
-    /// 一键锁定（我的卡+四目录）：只锁卡1/卡2 填好的配置文件（各用自己的 MNC）+ 四目录，不扫描其他配置。
+    /// 一键锁定（我的卡+全部目录）：只给卡1/卡2 填好的配置文件写 IMS（各用自己的 MNC），再锁 Carrier Bundles 全部文件。
     private func performLockAll() {
         guard activated else {
             result = "✗ 请先激活软件后再锁定。"
@@ -530,7 +530,7 @@ struct IPCCLockView: View {
                     }
                 }
                 let dirOK = res.directoryStatuses.filter { $0.ok }.count
-                text += "\n\nCarrier Bundles 四目录：\(dirOK)/\(res.directoryStatuses.count) 已锁定"
+                text += "\n\nCarrier Bundles 全部文件：\(dirOK)/\(res.directoryStatuses.count) 已锁定"
                 for st in res.directoryStatuses where !st.ok {
                     text += "\n  ✗ \(st.name)：\(st.detail)"
                 }
@@ -557,7 +557,7 @@ struct IPCCLockView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             let statuses = locked ? service.lockCarrierDirectories() : service.unlockCarrierDirectories()
             let okCount = statuses.filter { $0.ok }.count
-            let title = locked ? "四目录锁定完成" : "四目录解锁完成"
+            let title = locked ? "Carrier Bundles 全部文件锁定完成" : "Carrier Bundles 全部文件解锁完成"
             let lines = statuses.map { s in
                 "  \(s.ok ? "✓" : "✗") \(s.name)：\(s.ok ? (locked ? "已锁定" : "已解锁") : s.detail)\n    \(s.path)"
             }.joined(separator: "\n")

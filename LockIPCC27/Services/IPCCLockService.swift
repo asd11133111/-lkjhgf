@@ -96,17 +96,30 @@ final class IPCCLockService {
     static let shared = IPCCLockService()
     private let fs = FileSystemService.shared
 
-    /// 截图里 Carrier Bundles 下的四个目录，全部纳入一键锁定 / 一键还原
-    private let carrierDirs: [(name: String, path: String)] = [
-        ("BundleLinks", "/private/var/mobile/Library/Carrier Bundles/BundleLinks"),
-        ("ICCIDCache",  "/private/var/mobile/Library/Carrier Bundles/ICCIDCache"),
-        ("Library",     "/private/var/mobile/Library/Carrier Bundles/Library"),
-        ("Overlay",     "/private/var/mobile/Library/Carrier Bundles/Overlay")
-    ]
+    /// Carrier Bundles 根目录：一键锁定时把其下【所有】子目录和文件都加只读锁
+    private let carrierBundleRoot = "/private/var/mobile/Library/Carrier Bundles"
 
-    /// 供界面读取真实锁定状态：四个 Carrier Bundles 目录路径
+    /// 递归收集 Carrier Bundles 下所有可加锁条目（普通目录 + 普通文件）。
+    /// ★ 跳过符号链接：Darwin 的 chflags 会跟随链接，若链接指向系统只读区
+    ///   （如 BundleLinks/Carrier1Bundle.bundle → /System/...），会失败甚至误改系统文件。
+    ///   锁住其所在的父目录即可阻止链接被增删，效果等价且安全。
+    private func collectCarrierBundleItems() -> [FSItem] {
+        var result: [FSItem] = []
+        func walk(_ dirPath: String) {
+            guard let entries = try? fs.listDirectory(at: dirPath) else { return }
+            for item in entries {
+                if item.isSymlink { continue }
+                result.append(item)
+                if item.isDirectory { walk(item.path) }
+            }
+        }
+        walk(carrierBundleRoot)
+        return result
+    }
+
+    /// 供界面读取真实锁定状态：Carrier Bundles 下当前可见的全部可锁条目路径
     var carrierDirectoryPaths: [String] {
-        carrierDirs.map { $0.path }
+        collectCarrierBundleItems().map { $0.path }
     }
 
     /// 读取某个路径当前是否带 UF_IMMUTABLE（用户级不可变）标志
@@ -118,8 +131,9 @@ final class IPCCLockService {
     /// 从文件系统回读当前锁定状态，用于 App 启动 / 操作后刷新界面顶部状态灯
     func currentLockStatus(plistPath: String?) -> (fileLocked: Bool, dirLockedCount: Int, dirTotal: Int) {
         let fileLocked = plistPath.map { isUserImmutable(at: $0) } ?? false
-        let dirLockedCount = carrierDirectoryPaths.filter { isUserImmutable(at: $0) }.count
-        return (fileLocked, dirLockedCount, carrierDirectoryPaths.count)
+        let paths = carrierDirectoryPaths
+        let dirLockedCount = paths.filter { isUserImmutable(at: $0) }.count
+        return (fileLocked, dirLockedCount, paths.count)
     }
 
     /// v20 模式：判断某个卡槽是否已按 v20 锁定——即 BundleLinks 链接已指向 QPE/Default.bundle。
@@ -715,15 +729,16 @@ final class IPCCLockService {
     }
 
     private func setCarrierDirectoriesLocked(_ locked: Bool) -> [CarrierDirLockStatus] {
+        let items = collectCarrierBundleItems()
+        // 加锁时：先子后父（深层在前），避免父目录先不可变导致子项 chflags 失败
+        // 解锁时：先父后子
+        let ordered = items.sorted { a, b in
+            let da = a.path.components(separatedBy: "/").count
+            let db = b.path.components(separatedBy: "/").count
+            return locked ? da > db : da < db
+        }
         var result: [CarrierDirLockStatus] = []
-        for item in carrierDirs {
-            guard fs.exists(item.path) else {
-                result.append(CarrierDirLockStatus(
-                    name: item.name, path: item.path, ok: false, detail: "目录不存在（已跳过）"
-                ))
-                continue
-            }
-
+        for item in ordered {
             let grant = AccessManager.shared.provider.ensureAccess(for: item.path, force: true)
             let diag = "route=\(grant.route) token=\(grant.tokenClass) writable=\(grant.writable) detail=\(grant.detail)"
             guard grant.ok, grant.tokenClass != "none" else {
@@ -744,8 +759,8 @@ final class IPCCLockService {
                     path: item.path,
                     ok: ok,
                     detail: ok
-                        ? (locked ? "UF_IMMUTABLE 已生效" : "UF_IMMUTABLE 已清除")
-                        : (locked ? "chflags 返回成功但标志未生效" : "chflags 返回成功但标志仍存在")
+                        ? (locked ? "已锁定" : "已解锁")
+                        : (locked ? "chflags 成功但标志未生效" : "chflags 成功但标志仍存在")
                 ))
             } catch {
                 result.append(CarrierDirLockStatus(
