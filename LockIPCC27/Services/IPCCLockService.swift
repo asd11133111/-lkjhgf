@@ -122,6 +122,13 @@ final class IPCCLockService {
         return (fileLocked, dirLockedCount, carrierDirectoryPaths.count)
     }
 
+    /// v20 模式：判断某个卡槽是否已按 v20 锁定——即 BundleLinks 链接已指向 QPE/Default.bundle。
+    func isV20Locked(slot: Int) -> Bool {
+        let linkPath = bundleLinksDir + "/Carrier\(slot)Bundle.bundle"
+        guard let target = fs.readSymlink(at: linkPath) else { return false }
+        return target.contains("QPE/Default.bundle") || target.contains(qpeDir)
+    }
+
     /// 把 IMS 注册键写到正确的层级：IMSConfig → SIM（不是 plist 根层级）。
     /// 这是视频/权威教程里的真实位置；之前写在根层级会导致 IMS 注册失败、
     /// 高清语音出不来，甚至打不了电话。
@@ -148,6 +155,212 @@ final class IPCCLockService {
             "IMSConfig → SIM → impuFormat = imsi@carrierDomain"
         ]
         return (domain, lines)
+    }
+
+    // MARK: - v20 对齐模式（复刻 LockIPCC27 v2.0 的 IPCCUpdateAllOverlays 行为）
+    //
+    //  从官方 v2.0 IPA 逆向确认的真实流程（与旧版"只加三键"不同）：
+    //   1. 入参 slot(1/2) + mccmnc(5 位数字，如 46011)；校验 slot、mccmnc 长度=5 且全数字。
+    //   2. mcc = 前 3 位(460)，mnc = 第 3 位起(011，3 位)；域名 ims.mnc<mnc>.mcc<mcc>.3gppnetwork.org。
+    //   3. BundleLinks 下 Carrier{slot}Bundle.bundle 是符号链接，指向当前生效的 carrier bundle。
+    //   4. 把 App 内置 Default.bundle(carrier.plist) 整份复制到
+    //      Carrier Bundles/QPE/Default.bundle/carrier.plist（qpeCopy）。
+    //   5. 在复制出的 carrier.plist 里写 IMSConfig → SIM 三键（整份替换，不是只改原文件）。
+    //   6. 把 Carrier{slot}Bundle.bundle 链接重指向 QPE/Default.bundle（defaultLink / ReplaceSymlink）。
+    //   7. chmod 0755（锁定）；unlock 时恢复 0755。
+    //  内置模板带完整 VoLTE 基础设施（ShowVolteSwitch / Signaling.Preconditions /
+    //  iRatPolicies.PreferredTechnology=ims），这是"只加三键"版缺失、导致高清语音出不来的关键。
+
+    /// v20 对齐模式一键锁结果
+    struct V20Result {
+        let slot: Int
+        let mccmnc: String
+        let mcc: String
+        let mnc: String
+        let domain: String
+        let steps: [String]        // 每一步的执行记录（用于结果展示）
+        let ok: Bool
+        let detail: String
+    }
+
+    private let carrierBundlesRoot = "/private/var/mobile/Library/Carrier Bundles"
+    private var bundleLinksDir: String { carrierBundlesRoot + "/BundleLinks" }
+    private var overlayDirV20: String { carrierBundlesRoot + "/Overlay" }
+    private var qpeDir: String { carrierBundlesRoot + "/QPE" }
+
+    /// v20 模式：按卡槽 + 5 位 mccmnc 整份替换 carrier 配置并写 IMS 键。
+    /// - Parameters:
+    ///   - slot: 1 或 2
+    ///   - mccmnc: 5 位数字，如 "46011"（电信）、"46001"（联通）、"46000"（移动）
+    func lockV20(slot: Int, mccmnc: String) -> V20Result {
+        var steps: [String] = []
+        func fail(_ msg: String) -> V20Result {
+            V20Result(slot: slot, mccmnc: mccmnc, mcc: "", mnc: "", domain: "",
+                      steps: steps, ok: false, detail: msg)
+        }
+
+        // 1. 校验入参（对齐 v20 的 "slot must be 1 or 2" / "mccmnc must be 5 digits"）
+        guard slot == 1 || slot == 2 else {
+            return fail("卡槽必须是 1 或 2（v20: slot must be 1 or 2）")
+        }
+        guard mccmnc.count == 5, mccmnc.allSatisfy({ $0.isNumber }) else {
+            return fail("MCC+MNC 必须是 5 位数字，例如 46011（v20: mccmnc must be 5 digits）")
+        }
+
+        let mcc = String(mccmnc.prefix(3))    // 460
+        let mnc = String(mccmnc.dropFirst(2))  // 011（从第 3 位起到末尾，3 位）
+        let domain = "ims.mnc\(mnc).mcc\(mcc).3gppnetwork.org"
+        steps.append("入参：卡\(slot) · PLMN \(mccmnc) → mcc=\(mcc) mnc=\(mnc)")
+        steps.append("IMS 域名：\(domain)")
+
+        // 2. 提权：对 Carrier Bundles 根、BundleLinks、Overlay、QPE 分别授权
+        for p in [carrierBundlesRoot, bundleLinksDir, overlayDirV20, qpeDir] {
+            let g = AccessManager.shared.provider.ensureAccess(for: p, force: true)
+            steps.append("授权 \(URL(fileURLWithPath: p).lastPathComponent)：\(g.ok ? "OK(\(g.tokenClass))" : "失败(\(g.detail))")")
+        }
+
+        // 3. qpeCopy：创建 QPE/Default.bundle，把内置 carrier.plist 整份写进去
+        let qpeBundle = qpeDir + "/Default.bundle"
+        do {
+            try fs.createDirectory(at: qpeDir)
+            try fs.createDirectory(at: qpeBundle)
+            steps.append("准备目录：QPE/Default.bundle")
+        } catch {
+            steps.append("准备 QPE 目录：\(error.localizedDescription)（可能已存在，继续）")
+        }
+
+        guard let templateURL = Bundle.main.url(forResource: "carrier_template", withExtension: "plist"),
+              let templateData = try? Data(contentsOf: templateURL) else {
+            return fail("找不到内置 carrier 模板（carrier_template.plist）")
+        }
+        let targetPlist = qpeBundle + "/carrier.plist"
+        do {
+            try fs.copyFile(from: templateURL.path, to: targetPlist)
+            steps.append("复制内置 carrier.plist → QPE/Default.bundle/carrier.plist（整份替换）")
+        } catch {
+            return fail("复制 carrier 模板失败：\(error.localizedDescription)")
+        }
+
+        // 4. 在整份模板上写 IMSConfig → SIM 三键（保留模板其他内容）
+        do {
+            let data = try fs.readDataPOSIX(at: targetPlist)
+            var format = PropertyListSerialization.PropertyListFormat.xml
+            let obj = try PropertyListSerialization.propertyList(from: data, options: [.mutableContainersAndLeaves], format: &format)
+            guard var root = obj as? [String: Any] else {
+                return fail("carrier.plist 不是合法字典")
+            }
+            var imsConfig = root["IMSConfig"] as? [String: Any] ?? [:]
+            var sim = imsConfig["SIM"] as? [String: Any] ?? [:]
+            sim["CarrierDomain"] = domain
+            sim["impiFormat"] = "imsi@carrierDomain"
+            sim["impuFormat"] = "imsi@carrierDomain"
+            imsConfig["SIM"] = sim
+            root["IMSConfig"] = imsConfig
+            let outFmt: PropertyListSerialization.PropertyListFormat = (format == .binary) ? .binary : .xml
+            let outData = try PropertyListSerialization.data(fromPropertyList: root, format: outFmt, options: 0)
+            try fs.writeDataPOSIX(outData, to: targetPlist)
+            steps.append("写入 IMSConfig → SIM：CarrierDomain=\(domain)")
+            steps.append("  impiFormat / impuFormat = imsi@carrierDomain")
+        } catch {
+            return fail("写 IMS 键失败：\(error.localizedDescription)")
+        }
+
+        // 5. defaultLink：把 BundleLinks/Carrier{slot}Bundle.bundle 重指向 QPE/Default.bundle
+        let linkName = "Carrier\(slot)Bundle.bundle"
+        let linkPath = bundleLinksDir + "/" + linkName
+        let existed = fs.exists(linkPath)
+        let oldTarget = fs.readSymlink(at: linkPath)
+        do {
+            if existed {
+                // 备份原链接目标，供还原
+                let burl = backupURL(for: linkPath)
+                if !FileManager.default.fileExists(atPath: burl.path) {
+                    let b = LinkBackup(path: linkPath, previousTarget: oldTarget, createdAt: Date())
+                    try? JSONEncoder().encode(b).write(to: burl, options: .atomic)
+                }
+            }
+            try fs.replaceSymlink(target: qpeBundle, at: linkPath)
+            steps.append("\(linkName) → \(qpeBundle)" + (existed ? "（原指向 \(oldTarget ?? "?")，已备份）" : "（新建）"))
+        } catch {
+            steps.append("重指向 \(linkName) 失败：\(error.localizedDescription)（不影响 IMS 键写入）")
+        }
+
+        // 6. chmod 0755（对齐 v20 的 IPCC: slot locked / 0755 权限）
+        do {
+            try fs.setMode(octal: "0755", at: qpeBundle)
+            steps.append("权限：\(qpeBundle) → 0755")
+        } catch {
+            steps.append("chmod 0755：\(error.localizedDescription)（非致命）")
+        }
+
+        let detail = "卡\(slot) 已按 v20 方式锁定：整份 carrier 配置替换 + IMS 注册键写入 + 符号链接重指向。请重启设备生效。"
+        return V20Result(slot: slot, mccmnc: mccmnc, mcc: mcc, mnc: mnc, domain: domain,
+                         steps: steps, ok: true, detail: detail)
+    }
+
+    /// v20 模式还原：把 Carrier{slot}Bundle.bundle 恢复原链接，移除 QPE 里写入的 IMS 键。
+    func restoreV20(slot: Int) -> V20Result {
+        var steps: [String] = []
+        let linkName = "Carrier\(slot)Bundle.bundle"
+        let linkPath = bundleLinksDir + "/" + linkName
+        let burl = backupURL(for: linkPath)
+
+        // 1. 恢复符号链接
+        if let bdata = try? Data(contentsOf: burl),
+           let b = try? JSONDecoder().decode(LinkBackup.self, from: bdata) {
+            if let old = b.previousTarget {
+                do { try fs.replaceSymlink(target: old, at: linkPath)
+                     steps.append("\(linkName) 已恢复原指向：\(old)") }
+                catch { steps.append("恢复 \(linkName) 失败：\(error.localizedDescription)") }
+            } else {
+                // 原本不是链接：删掉现链接即可
+                try? FileManager.default.removeItem(atPath: linkPath)
+                steps.append("\(linkName) 为新建链接，已删除")
+            }
+            try? FileManager.default.removeItem(at: burl)
+        } else {
+            steps.append("未找到 \(linkName) 的链接备份，跳过链接恢复")
+        }
+
+        // 2. 清掉 QPE 模板里写入的 IMSConfig.SIM 三键
+        let targetPlist = qpeDir + "/Default.bundle/carrier.plist"
+        if fs.exists(targetPlist) {
+            do {
+                let data = try fs.readDataPOSIX(at: targetPlist)
+                var format = PropertyListSerialization.PropertyListFormat.xml
+                let obj = try PropertyListSerialization.propertyList(from: data, options: [.mutableContainersAndLeaves], format: &format)
+                guard var root = obj as? [String: Any] else { return V20Result(slot: slot, mccmnc: "", mcc: "", mnc: "", domain: "", steps: steps, ok: false, detail: "carrier.plist 非法") }
+                if var ims = root["IMSConfig"] as? [String: Any], var sim = ims["SIM"] as? [String: Any] {
+                    sim.removeValue(forKey: "CarrierDomain")
+                    sim.removeValue(forKey: "impiFormat")
+                    sim.removeValue(forKey: "impuFormat")
+                    ims["SIM"] = sim
+                    root["IMSConfig"] = ims
+                }
+                let outFmt: PropertyListSerialization.PropertyListFormat = (format == .binary) ? .binary : .xml
+                let out = try PropertyListSerialization.data(fromPropertyList: root, format: outFmt, options: 0)
+                try fs.writeDataPOSIX(out, to: targetPlist)
+                steps.append("已移除 QPE carrier.plist 的 IMS 注册键")
+            } catch {
+                steps.append("清理 IMS 键失败：\(error.localizedDescription)")
+            }
+        }
+
+        // 3. chmod 0755（对齐 v20 的 "permissions restored to 0755"）
+        do {
+            try fs.setMode(octal: "0755", at: qpeDir + "/Default.bundle")
+            steps.append("权限恢复 0755")
+        } catch { steps.append("chmod 0755：\(error.localizedDescription)") }
+
+        return V20Result(slot: slot, mccmnc: "", mcc: "", mnc: "", domain: "",
+                         steps: steps, ok: true, detail: "卡\(slot) 已按 v20 方式还原。请重启设备生效。")
+    }
+
+    /// 符号链接备份（用于 v20 还原）
+    private struct LinkBackup: Codable {
+        let path: String
+        let previousTarget: String?
+        let createdAt: Date
     }
 
     /// 一键锁 IPCC

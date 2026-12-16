@@ -149,6 +149,53 @@ final class FileSystemService {
         }
     }
 
+    /// 原子替换符号链接：先建临时链接再 rename 覆盖目标（对应 v20 的 IPCCReplaceSymlink）。
+    /// rename 覆盖已存在的链接不会跟随目标，安全。
+    func replaceSymlink(target targetPath: String, at linkPath: String) throws {
+        ensure(linkPath)
+        let tmp = linkPath + ".unlockedipcc.tmp"
+        unlink(tmp) // 清理残留
+        guard symlink(targetPath, tmp) == 0 else {
+            throw FileSystemError.operationFailed("创建临时符号链接", String(cString: strerror(errno)))
+        }
+        guard rename(tmp, linkPath) == 0 else {
+            unlink(tmp)
+            throw FileSystemError.operationFailed("替换符号链接", String(cString: strerror(errno)))
+        }
+    }
+
+    /// 重命名 / 移动（对应 v20 的 rename / IPCCPrepareDir 中的改名操作）
+    func rename(from src: String, to dst: String) throws {
+        ensure(src)
+        ensure(dst)
+        guard rename(src, dst) == 0 else {
+            throw FileSystemError.operationFailed("重命名", String(cString: strerror(errno)))
+        }
+    }
+
+    /// 创建目录（对应 v20 的 mkdir QPE）
+    func createDirectory(at path: String) throws {
+        ensure(path)
+        guard mkdir(path, mode_t(0o755)) == 0 else {
+            // EEXIST 视为成功
+            if errno == EEXIST { return }
+            throw FileSystemError.operationFailed("创建目录", String(cString: strerror(errno)))
+        }
+    }
+
+    /// 复制单个文件（对应 v20 的 copy Default.bundle/carrier.plist）
+    func copyFile(from src: String, to dst: String) throws {
+        let data = try readDataPOSIX(at: src)
+        // 目标存在时直接 POSIX 覆盖（不 O_CREAT，避免父目录权限问题）
+        if exists(dst) {
+            try writeDataPOSIX(data, to: dst)
+        } else {
+            // 目标不存在：用 Data.write 创建（调用方需保证父目录可写）
+            ensure(dst)
+            try data.write(to: URL(fileURLWithPath: dst))
+        }
+    }
+
     /// 读取符号链接指向的目标路径（不解析、不跟随），失败返回 nil。
     /// 用于识别 `BundleLinks/Carrier1Bundle` / `Carrier2Bundle` 当前指向哪个配置文件。
     func readSymlink(at path: String) -> String? {

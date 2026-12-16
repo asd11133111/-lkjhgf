@@ -42,6 +42,7 @@ targets:
           - "Resources/**/*.md"
     resources:
       - path: LockIPCC27/Resources/Assets.xcassets
+      - path: LockIPCC27/Resources/carrier_template.plist
     info:
       path: LockIPCC27/Resources/Info.plist
       properties:
