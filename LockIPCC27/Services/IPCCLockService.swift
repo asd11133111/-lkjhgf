@@ -157,7 +157,93 @@ final class IPCCLockService {
         return (domain, lines)
     }
 
-    // MARK: - v20 对齐模式（复刻 LockIPCC27 v2.0 的 IPCCUpdateAllOverlays 行为）
+    // MARK: - 保守模式（对齐演示视频手搓做法，当前默认使用）
+    //
+    //  实测结论：v20 的「整份替换 carrier 配置 + 把 BundleLinks 符号链接重指向
+    //  QPE/Default.bundle」会破坏运营商识别，导致【完全打不了电话】；用户还原后
+    //  通话恢复，已证实根源就在这一步。因此默认改回最小做法：
+    //   1. 只在【当前真正生效、自动检测到的那份 carrier plist】里加 IMSConfig→SIM 三键；
+    //   2. 只锁这一个文件本身（UF_IMMUTABLE）防 OTA 覆盖；
+    //   3. ★ 不整份替换、不改符号链接、不锁四个目录 —— 保证通话不受影响。
+    //  这三个键只管高清语音注册，不动识别 / APN / 频段，所以不会影响通话。
+
+    /// 保守模式一键锁：只加三键 + 只锁目标文件本身，返回与旧版一致的结果结构。
+    func lockSafe(plistPath: String, mnc: String) throws -> IPCCLockResult {
+        // 已锁：此前已写入，immutable 文件只能拿只读授权，跳过重复写入，避免误报失败
+        if isUserImmutable(at: plistPath) {
+            let bundleDir = (plistPath as NSString).deletingLastPathComponent
+            return IPCCLockResult(
+                plistPath: plistPath, bundleDir: bundleDir,
+                writtenKeys: ["IMS 代码此前已写入，本次跳过重复写入"],
+                fileLocked: true, locked: true, warning: nil, directoryStatuses: []
+            )
+        }
+
+        // 授权目标文件本身（绕过目录 token，写入需要该文件 inode 的可写 extension）
+        let grant = AccessManager.shared.provider.ensureAccess(for: plistPath, force: true)
+        let grantDiag = "route=\(grant.route) token=\(grant.tokenClass) writable=\(grant.writable) detail=\(grant.detail)"
+        if !grant.ok || grant.tokenClass == "none" {
+            if grant.detail.contains("carrier bookmark") || grant.detail.contains("no carrier") {
+                throw IPCCLockError.writeFailed(
+                    "设备缺少提权所需的 iCloud Drive 引子。请到「设置 → Apple ID → iCloud → 启用 iCloud Drive」，然后重启本 App 再试。授权: " + grantDiag
+                )
+            }
+            throw IPCCLockError.writeFailed("未能获得文件授权。授权: " + grantDiag)
+        }
+        if !grant.writable && grant.tokenClass == "read" {
+            throw IPCCLockError.writeFailed("系统只授予了只读权限，无法写入。授权: " + grantDiag)
+        }
+
+        let data = try fs.readDataPOSIX(at: plistPath)
+        try? fs.setLocked(false, at: plistPath)
+
+        // 备份原始文件（已有则不覆盖，保留最初状态）
+        let backupURL = self.backupURL(for: plistPath)
+        if !FileManager.default.fileExists(atPath: backupURL.path) {
+            let backup = IPCCBackup(originalPath: plistPath, originalData: data, createdAt: Date())
+            try? JSONEncoder().encode(backup).write(to: backupURL, options: .atomic)
+        }
+
+        var format = PropertyListSerialization.PropertyListFormat.xml
+        let obj = try PropertyListSerialization.propertyList(
+            from: data, options: [.mutableContainersAndLeaves], format: &format
+        )
+        guard var root = obj as? [String: Any] else {
+            throw IPCCLockError.invalidPlist(plistPath)
+        }
+
+        let written = writeIMSKeys(in: &root, mnc: mnc)
+        let outFormat: PropertyListSerialization.PropertyListFormat = (format == .binary) ? .binary : .xml
+        let outData = try PropertyListSerialization.data(fromPropertyList: root, format: outFormat, options: 0)
+        do {
+            try fs.writeDataPOSIX(outData, to: plistPath)
+        } catch {
+            throw IPCCLockError.writeFailed(error.localizedDescription + " | 授权: " + grantDiag)
+        }
+
+        // 只锁这一个文件本身；不动符号链接，不锁四个目录
+        var fileLocked = false
+        do {
+            try fs.setLocked(true, at: plistPath)
+            fileLocked = true
+        } catch {
+            // 文件锁失败不算写键失败，IMS 仍已写入，通话不受影响
+        }
+
+        let warning = fileLocked ? nil :
+            "IMS 注册键已写入成功，但文件只读锁因 iOS 权限未生效。通话不受影响；重启后高清语音仍可生效，OTA 后需重新锁定。"
+        return IPCCLockResult(
+            plistPath: plistPath,
+            bundleDir: (plistPath as NSString).deletingLastPathComponent,
+            writtenKeys: written.lines,
+            fileLocked: fileLocked,
+            locked: fileLocked,
+            warning: warning,
+            directoryStatuses: []
+        )
+    }
+
+    // MARK: - v20 对齐模式（复刻 LockIPCC27 v2.0 的 IPCCUpdateAllOverlays 行为，已弃用为默认）
     //
     //  从官方 v2.0 IPA 逆向确认的真实流程（与旧版"只加三键"不同）：
     //   1. 入参 slot(1/2) + mccmnc(5 位数字，如 46011)；校验 slot、mccmnc 长度=5 且全数字。

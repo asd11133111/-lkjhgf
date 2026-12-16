@@ -10,8 +10,9 @@
 import SwiftUI
 
 /// 单个卡槽的可编辑配置，两卡各自独立保存
-/// - mccmnc：v20 模式用的 5 位 PLMN（如 46011），是本版一键锁的主入参
-/// - mnc / plistPath：旧版手动模式保留字段（兼容历史配置）
+/// 锁定采用保守方式：只在真实配置文件里加 IMS 三键，不替换配置、不改符号链接
+/// - mnc / plistPath：锁定与还原的主入参
+/// - mccmnc：兼容字段（当前锁定流程不使用）
 private struct SlotConfig {
     var mccmnc: String = ""
     var mnc: String = ""
@@ -51,13 +52,13 @@ struct IPCCLockView: View {
                 Button("取消", role: .cancel) {}
                 Button("锁定", role: .destructive) { performLock() }
             } message: {
-                Text("将按官方 v2.0 方式：把内置完整 carrier 配置整份替换到卡\(pendingSlot)，写入 IMS 注册代码（含 VoLTE 基础设施），重指向 carrier bundle 链接并设 0755 权限。请确认该卡 5 位 MCC+MNC 无误。")
+                Text("将只在卡\(pendingSlot)当前在用的 carrier 配置文件里写入 IMS 注册代码（高清语音所需），并只锁定该文件。不会替换配置、不改符号链接，不影响通话。请确认该卡 MNC 与路径无误。")
             }
             .alert("确认还原卡\(pendingSlot)？", isPresented: $showRestoreConfirm) {
                 Button("取消", role: .cancel) {}
                 Button("还原", role: .destructive) { performRestore() }
             } message: {
-                Text("将解除卡\(pendingSlot)配置文件与 Carrier Bundles 四个目录的锁定，并把该卡配置恢复到锁定前状态。")
+                Text("将解除卡\(pendingSlot)配置文件的锁定，并把该文件恢复到锁定前的原始状态。")
             }
             .alert("确认锁定四个目录？", isPresented: $showDirLockConfirm) {
                 Button("取消", role: .cancel) {}
@@ -176,25 +177,20 @@ struct IPCCLockView: View {
     }
 
     private var configuredCards: Int {
-        [slot1, slot2].filter { $0.mccmnc.count == 5 }.count
+        [slot1, slot2].filter { !$0.plistPath.isEmpty }.count
     }
 
     private var lockedCards: Int {
-        // v20 模式：按 slot 读取 BundleLinks 链接是否已指向 QPE（由 refreshLockStatus 更新）
-        [(slot1.mccmnc.count == 5 && slot1FileLocked), (slot2.mccmnc.count == 5 && slot2FileLocked)]
+        [(!slot1.plistPath.isEmpty && slot1FileLocked), (!slot2.plistPath.isEmpty && slot2FileLocked)]
             .filter { $0 }.count
     }
 
-    private var dirAllLocked: Bool {
-        dirLockedCount == service.carrierDirectoryPaths.count
-    }
-
     private var allLocked: Bool {
-        configuredCards > 0 && lockedCards == configuredCards && dirAllLocked
+        configuredCards > 0 && lockedCards == configuredCards
     }
 
     private var hasAnyLock: Bool {
-        slot1FileLocked || slot2FileLocked || dirLockedCount > 0
+        slot1FileLocked || slot2FileLocked
     }
 
     private var statusTitle: String {
@@ -214,8 +210,8 @@ struct IPCCLockView: View {
     }
 
     private var statusDetail: String {
-        let c1 = slot1.mccmnc.count != 5 ? "卡1未配置" : (slot1FileLocked ? "卡1已锁" : "卡1未锁")
-        let c2 = slot2.mccmnc.count != 5 ? "卡2未配置" : (slot2FileLocked ? "卡2已锁" : "卡2未锁")
+        let c1 = slot1.plistPath.isEmpty ? "卡1未配置" : (slot1FileLocked ? "卡1已锁" : "卡1未锁")
+        let c2 = slot2.plistPath.isEmpty ? "卡2未配置" : (slot2FileLocked ? "卡2已锁" : "卡2未锁")
         return "\(c1) · \(c2)"
     }
 
@@ -398,16 +394,16 @@ struct IPCCLockView: View {
         refreshLockStatus()
     }
 
-    /// 从文件系统回读两张卡的 v20 锁定状态（BundleLinks 链接是否指向 QPE）
+    /// 从文件系统回读两张卡配置文件的真实锁定状态（UF_IMMUTABLE）
     private func refreshLockStatus() {
+        let p1 = slot1.plistPath
+        let p2 = slot2.plistPath
         DispatchQueue.global(qos: .utility).async {
-            let f1 = service.isV20Locked(slot: 1)
-            let f2 = service.isV20Locked(slot: 2)
-            let dir = service.currentLockStatus(plistPath: nil).dirLockedCount
+            let f1 = p1.isEmpty ? false : service.isUserImmutable(at: p1)
+            let f2 = p2.isEmpty ? false : service.isUserImmutable(at: p2)
             DispatchQueue.main.async {
                 self.slot1FileLocked = f1
                 self.slot2FileLocked = f2
-                self.dirLockedCount = dir
             }
         }
     }
@@ -421,24 +417,33 @@ struct IPCCLockView: View {
             result = "✗ 请先激活软件后再锁定。"
             return
         }
-        // v20 模式主入参：5 位 MCC+MNC
-        let plmn = cfg.mccmnc
-        guard plmn.count == 5, plmn.allSatisfy({ $0.isNumber }) else {
-            result = "✗ 卡\(s)的 MCC+MNC 需为 5 位数字（如电信 46011 / 联通 46001 / 移动 46000）。"
+        // 保守模式：在检测到的真实配置文件里写入 IMS 注册代码，只锁该文件
+        guard !cfg.mnc.isEmpty, !cfg.plistPath.isEmpty else {
+            result = "✗ 卡\(s)的 MNC 或配置文件路径为空，请先点「自动检测」并填到卡\(s)。"
             return
         }
         busy = true
         result = nil
+        let path = cfg.plistPath
+        let mnc = cfg.mnc
         DispatchQueue.global(qos: .userInitiated).async {
-            // 按 v20（官方 2.0）方式：整份 carrier 配置替换 + IMS 键写入 + 符号链接重指向
-            let res = service.lockV20(slot: s, mccmnc: plmn)
-            var text = res.ok ? "✓ 卡\(s)锁定完成（v20 方式）" : "✗ 卡\(s)锁定失败"
-            text += "\nPLMN：\(res.mccmnc.isEmpty ? "—" : res.mccmnc)" + (res.domain.isEmpty ? "" : "　域名：\(res.domain)")
-            text += "\n\n执行过程：\n" + res.steps.map { "  · \($0)" }.joined(separator: "\n")
-            text += "\n\n" + res.detail
+            let r: String
+            do {
+                let res = try service.lockSafe(plistPath: path, mnc: mnc)
+                var text = "✓ 卡\(s)锁定完成"
+                text += "\n文件：\(res.plistPath)"
+                text += "\n配置文件锁：\(res.fileLocked ? "已生效" : "未生效")"
+                text += "\n\n写入内容：\n" + res.writtenKeys.joined(separator: "\n")
+                text += "\n\n仅在原配置文件里加 IMS 键，未替换配置、未改符号链接、未锁目录，通话不受影响。"
+                text += "\n请重启设备使高清语音生效。"
+                if let warning = res.warning { text += "\n\n⚠️ \(warning)" }
+                r = text
+            } catch {
+                r = "✗ 卡\(s)锁定失败：\(error.localizedDescription)"
+            }
             DispatchQueue.main.async {
                 self.busy = false
-                self.result = text
+                self.result = r
                 self.refreshLockStatus()
             }
         }
@@ -446,20 +451,35 @@ struct IPCCLockView: View {
 
     private func performRestore() {
         let s = pendingSlot
+        let cfg = s == 1 ? slot1 : slot2
         guard activated else {
             result = "✗ 请先激活软件后再还原。"
             return
         }
+        guard !cfg.plistPath.isEmpty else {
+            result = "✗ 卡\(s)的配置文件路径为空，请先点「自动检测」并填到卡\(s)。"
+            return
+        }
         busy = true
         result = nil
+        let path = cfg.plistPath
         DispatchQueue.global(qos: .userInitiated).async {
-            let res = service.restoreV20(slot: s)
-            var text = res.ok ? "✓ 卡\(s)还原完成（v20 方式）" : "✗ 卡\(s)还原失败"
-            text += "\n\n执行过程：\n" + res.steps.map { "  · \($0)" }.joined(separator: "\n")
-            text += "\n\n" + res.detail
+            let r: String
+            do {
+                let res = try service.restore(plistPath: path)
+                let source = res.restoredFromBackup ? "已从备份恢复到锁定前的原始状态" : "未找到备份，已移除 IMS 注册键（尽力还原）"
+                var text = "✓ 卡\(s)还原成功"
+                text += "\n文件：\(res.plistPath)"
+                text += "\n配置文件已解锁：\(res.unlocked)"
+                text += "\n方式：\(source)"
+                text += "\n\n请重启设备生效。"
+                r = text
+            } catch {
+                r = "✗ 卡\(s)还原失败：\(error.localizedDescription)"
+            }
             DispatchQueue.main.async {
                 self.busy = false
-                self.result = text
+                self.result = r
                 self.refreshLockStatus()
             }
         }
@@ -569,10 +589,19 @@ private struct SlotConfigSection: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("运营商 MCC+MNC（5 位，官方 v2.0 方式）").font(.caption).foregroundStyle(.secondary)
-                TextField("电信 46011 / 联通 46001 / 移动 46000", text: $config.mccmnc)
+                Text("运营商 MNC（3 位）").font(.caption).foregroundStyle(.secondary)
+                TextField("电信 011 / 联通 001 / 移动 000", text: $config.mnc)
                     .keyboardType(.numberPad)
                     .font(.system(.body, design: .monospaced))
+            }
+            .padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("配置文件路径（自动检测填入）").font(.caption).foregroundStyle(.secondary)
+                TextField("…/Overlay/device+carrier+….plist", text: $config.plistPath)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .font(.system(.footnote, design: .monospaced))
             }
             .padding(.vertical, 2)
 
@@ -587,7 +616,7 @@ private struct SlotConfigSection: View {
                         Spacer()
                     }
                 }
-                .disabled(busy || !activated || config.mccmnc.count != 5)
+                .disabled(busy || !activated || config.mnc.isEmpty || config.plistPath.isEmpty)
 
                 Button {
                     onRestore()
@@ -604,7 +633,7 @@ private struct SlotConfigSection: View {
         } header: {
             Text("卡\(slot)配置（独立）")
         } footer: {
-            Text("按官方 v2.0 方式：整份替换 carrier 配置并写入 IMS 注册键，比只加三键更完整，可出高清语音。")
+            Text("只在当前在用的 carrier 配置文件里加 IMS 注册键，不替换配置、不改符号链接，不影响通话。改完重启生效。")
         }
     }
 }
