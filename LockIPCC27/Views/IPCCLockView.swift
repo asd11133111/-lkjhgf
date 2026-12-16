@@ -4,7 +4,7 @@
 //
 //  主界面（默认页）：IPCC 锁定面板。
 //  卡1 / 卡2 各有独立的 MNC 与配置路径，互不覆盖，可分别锁定 / 还原。
-//  另保留「一键锁定全部卡槽」与四目录单独锁。右上角钥匙入口进入软件激活。
+//  另保留「一键锁定（我的卡+四目录）」：只锁填好的卡位文件+四目录，不扫描全部。右上角钥匙入口进入软件激活。
 //
 
 import SwiftUI
@@ -72,11 +72,11 @@ struct IPCCLockView: View {
             } message: {
                 Text("将解除 BundleLinks、ICCIDCache、Library、Overlay 四个目录的 UF_IMMUTABLE 不可变标志。不会修改 IMS 注册代码。")
             }
-            .alert("确认锁定全部卡槽？", isPresented: $showLockAllConfirm) {
+            .alert("确认锁定我的卡+四目录？", isPresented: $showLockAllConfirm) {
                 Button("取消", role: .cancel) {}
-                Button("锁定全部", role: .destructive) { performLockAll() }
+                Button("锁定", role: .destructive) { performLockAll() }
             } message: {
-                Text("将把检测到的每个 carrier 配置按各自运营商(MNC)分别写入 IMS 注册代码并锁定配置文件，然后锁定 Carrier Bundles 四个共享目录。请确认检测结果无误。")
+                Text("只把上面卡1、卡2 填好的那两个配置文件写入 IMS 注册代码并锁定，然后锁定 Carrier Bundles 四个共享目录。其他配置文件一律不动。请确认卡位无误。")
             }
     }
 
@@ -298,14 +298,14 @@ struct IPCCLockView: View {
                     Spacer()
                     if busy { ProgressView() }
                     Image(systemName: "lock.circle.fill")
-                    Text(busy ? "正在锁定全部…" : "一键锁定全部卡槽")
+                    Text(busy ? "正在锁定…" : "一键锁定（我的卡+四目录）")
                         .fontWeight(.semibold)
                     Spacer()
                 }
             }
             .disabled(busy || !activated)
         } footer: {
-            Text(activated ? "自动扫描所有配置，卡1卡2各按自己的运营商代码写入并锁定。适合双卡都要开高清通话。" : "请先激活软件后再执行锁定。")
+            Text(activated ? "只锁定上面卡1、卡2 填好的配置文件（各用自己的 MNC）+ 四个共享目录，其他文件不动。" : "请先激活软件后再执行锁定。")
         }
     }
 
@@ -493,7 +493,7 @@ struct IPCCLockView: View {
         }
     }
 
-    /// 一键锁定全部卡槽：若尚未检测则先现场扫描，再对每个配置按自身 MNC 锁定。
+    /// 一键锁定（我的卡+四目录）：只锁卡1/卡2 填好的配置文件（各用自己的 MNC）+ 四目录，不扫描其他配置。
     private func performLockAll() {
         guard activated else {
             result = "✗ 请先激活软件后再锁定。"
@@ -505,14 +505,17 @@ struct IPCCLockView: View {
             let r: String
             var ok = false
             do {
-                let list: [CarrierProfile]
-                if profiles.isEmpty {
-                    list = try detector.detect()
-                } else {
-                    list = profiles
-                }
-                guard !list.isEmpty else {
+                // 只锁定用户填到卡1 / 卡2 的那两个配置文件，不扫描、不锁其他配置
+                let chosen = [(1, slot1), (2, slot2)].filter { !$0.1.plistPath.isEmpty }
+                guard !chosen.isEmpty else {
                     throw IPCCDetectError.noCarrierFile(detector.overlayDir)
+                }
+                let list: [CarrierProfile] = chosen.map { slotNo, cfg in
+                    let name = (cfg.plistPath as NSString).lastPathComponent
+                    return CarrierProfile(
+                        path: cfg.plistPath, name: name, mnc: cfg.mnc,
+                        board: "", version: "", isDefault: false, inUseSlot: slotNo
+                    )
                 }
 
                 let res = service.lockAll(profiles: list)
@@ -531,7 +534,7 @@ struct IPCCLockView: View {
                 for st in res.directoryStatuses where !st.ok {
                     text += "\n  ✗ \(st.name)：\(st.detail)"
                 }
-                text += "\n\n每个配置使用其文件名对应的运营商代码，卡1卡2互不串台。请重启设备生效。"
+                text += "\n\n只处理了上面填好的卡位配置，其他配置文件未改动。请重启设备生效。"
                 r = text
             } catch {
                 r = "✗ 失败：\(error.localizedDescription)"
