@@ -5,12 +5,15 @@
 //  一键锁 IPCC：在卡1/卡2 的 carrier bundle 配置文件里写入 IMS 注册代码，
 //  然后对配置目录加 chflags 不可变标志，防止 OTA 覆盖。
 //
-//  原理（来自作者演示）：
-//    - 在 carrier 配置文件里增加 IMS 注册键：
+//  原理（来自作者演示视频 + 运营商配置实测）：
+//    - 在 carrier 配置文件的【IMSConfig → SIM】层级增加 IMS 注册键：
 //        CarrierDomain = ims.mnc<MNC>.mcc460.3gppnetwork.org
-//        implFormat   = imsi@carrierDomain
+//        impiFormat   = imsi@carrierDomain
 //        impuFormat   = imsi@carrierDomain
-//    - MNC 必须与自己 SIM 卡一致（如联通 46001 → 001），否则无高清通话。
+//    - 注意：必须写在 IMSConfig.SIM 子字典里，不能写在 plist 根层级；
+//      键名是 impiFormat（IMPI），不是 implFormat。写错层级/键名会导致
+//      IMS 注册失败，高清语音出不来，甚至无法通话。
+//    - MNC 必须与自己 SIM 卡一致（如电信 46011 → 011），否则无高清通话。
 //    - 写入后把所在目录锁上（UF_IMMUTABLE），重启生效。
 //
 //  注意：路径与键所在层级随 iOS 版本/运营商不同而变化，执行前请确认实际路径。
@@ -119,6 +122,34 @@ final class IPCCLockService {
         return (fileLocked, dirLockedCount, carrierDirectoryPaths.count)
     }
 
+    /// 把 IMS 注册键写到正确的层级：IMSConfig → SIM（不是 plist 根层级）。
+    /// 这是视频/权威教程里的真实位置；之前写在根层级会导致 IMS 注册失败、
+    /// 高清语音出不来，甚至打不了电话。
+    /// - 键名用标准的 impiFormat（不是 implFormat），与运营商配置一致。
+    /// - 只在 IMSConfig.SIM 里增改这三个键，保留原 plist 的其他所有内容。
+    /// - Returns: 写入的域名 + 供结果展示的键值描述
+    private func writeIMSKeys(in root: inout [String: Any], mnc: String) -> (domain: String, lines: [String]) {
+        let domain = "ims.mnc\(mnc).mcc460.3gppnetwork.org"
+
+        // 取（或新建）IMSConfig → SIM 子字典，保留已有内容
+        var imsConfig = root["IMSConfig"] as? [String: Any] ?? [:]
+        var sim = imsConfig["SIM"] as? [String: Any] ?? [:]
+
+        sim["CarrierDomain"] = domain
+        sim["impiFormat"] = "imsi@carrierDomain"
+        sim["impuFormat"] = "imsi@carrierDomain"
+
+        imsConfig["SIM"] = sim
+        root["IMSConfig"] = imsConfig
+
+        let lines = [
+            "IMSConfig → SIM → CarrierDomain = \(domain)",
+            "IMSConfig → SIM → impiFormat = imsi@carrierDomain",
+            "IMSConfig → SIM → impuFormat = imsi@carrierDomain"
+        ]
+        return (domain, lines)
+    }
+
     /// 一键锁 IPCC
     /// - Parameters:
     ///   - plistPath: carrier 配置 plist 的完整路径（用户确认过的实际路径）
@@ -183,11 +214,9 @@ final class IPCCLockService {
             throw IPCCLockError.invalidPlist(plistPath)
         }
 
-        // 3. 写入 IMS 注册代码（若已存在同名键则覆盖）
-        let domain = "ims.mnc\(mnc).mcc460.3gppnetwork.org"
-        root["CarrierDomain"] = domain
-        root["implFormat"] = "imsi@carrierDomain"
-        root["impuFormat"] = "imsi@carrierDomain"
+        // 3. 写入 IMS 注册代码到正确层级 IMSConfig → SIM（保留其他内容）
+        let written = writeIMSKeys(in: &root, mnc: mnc)
+        let domain = written.domain
 
         // 4. 写回，保持原格式（XML / 二进制）
         let outFormat: PropertyListSerialization.PropertyListFormat = (format == .binary) ? .binary : .xml
@@ -236,7 +265,7 @@ final class IPCCLockService {
         return IPCCLockResult(
             plistPath: plistPath,
             bundleDir: bundleDir,
-            writtenKeys: ["CarrierDomain = \(domain)", "implFormat = imsi@carrierDomain", "impuFormat = imsi@carrierDomain"],
+            writtenKeys: written.lines,
             fileLocked: fileLocked,
             locked: anyLocked,
             warning: warning,
@@ -350,10 +379,8 @@ final class IPCCLockService {
             throw IPCCLockError.invalidPlist(plistPath)
         }
 
-        let domain = "ims.mnc\(mnc).mcc460.3gppnetwork.org"
-        root["CarrierDomain"] = domain
-        root["implFormat"] = "imsi@carrierDomain"
-        root["impuFormat"] = "imsi@carrierDomain"
+        let written = writeIMSKeys(in: &root, mnc: mnc)
+        let domain = written.domain
 
         let outFormat: PropertyListSerialization.PropertyListFormat = (format == .binary) ? .binary : .xml
         let outData = try PropertyListSerialization.data(fromPropertyList: root, format: outFormat, options: 0)
@@ -371,7 +398,7 @@ final class IPCCLockService {
             // 文件锁失败不算写键失败，IMS 仍已写入
         }
 
-        return (fileLocked, ["CarrierDomain = \(domain)", "implFormat = imsi@carrierDomain", "impuFormat = imsi@carrierDomain"])
+        return (fileLocked, written.lines)
     }
 
     // MARK: - Carrier Bundles 四目录锁定 / 解锁
@@ -468,8 +495,19 @@ final class IPCCLockService {
             guard var root = obj as? [String: Any] else {
                 throw IPCCLockError.invalidPlist(plistPath)
             }
+            // 正确层级：清除 IMSConfig → SIM 里的三键
+            if var imsConfig = root["IMSConfig"] as? [String: Any],
+               var sim = imsConfig["SIM"] as? [String: Any] {
+                sim.removeValue(forKey: "CarrierDomain")
+                sim.removeValue(forKey: "impiFormat")
+                sim.removeValue(forKey: "impuFormat")
+                imsConfig["SIM"] = sim
+                root["IMSConfig"] = imsConfig
+            }
+            // 兼容清理：旧版本误写到根层级的键（含拼错的 implFormat）
             root.removeValue(forKey: "CarrierDomain")
             root.removeValue(forKey: "implFormat")
+            root.removeValue(forKey: "impiFormat")
             root.removeValue(forKey: "impuFormat")
             let outFormat: PropertyListSerialization.PropertyListFormat = (format == .binary) ? .binary : .xml
             let outData = try PropertyListSerialization.data(fromPropertyList: root, format: outFormat, options: 0)
